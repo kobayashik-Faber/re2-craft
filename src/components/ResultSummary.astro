@@ -1,0 +1,91 @@
+---
+interface Props {
+  total?: number;
+  matched?: number;
+  unmatched?: number;
+  id?: string;
+}
+
+const { total = 0, matched = 0, unmatched = 0, id = 'result-summary' } = Astro.props;
+---
+
+<div class="result-summary" id={id}>
+  <div class="summary-item total">
+    <span class="summary-label">合計</span>
+    <span class="summary-value" data-type="total">{total}</span>
+    <span class="summary-unit">件</span>
+  </div>
+  <div class="summary-item matched">
+    <span class="summary-icon">✓</span>
+    <span class="summary-label">一致</span>
+    <span class="summary-value" data-type="matched">{matched}</span>
+    <span class="summary-unit">件</span>
+  </div>
+  <div class="summary-item unmatched">
+    <span class="summary-icon">✗</span>
+    <span class="summary-label">不一致</span>
+    <span class="summary-value" data-type="unmatched">{unmatched}</span>
+    <span class="summary-unit">件</span>
+  </div>
+</div>
+
+<style>
+  .result-summary {
+    display: flex;
+    gap: 1.5rem;
+    padding: 1rem 1.5rem;
+    background: #f9fafb;
+    border-radius: 0.5rem;
+    border: 1px solid #e5e7eb;
+  }
+
+  .summary-item {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+  }
+
+  .summary-icon {
+    font-size: 1rem;
+    font-weight: bold;
+  }
+
+  .summary-item.matched .summary-icon {
+    color: #10b981;
+  }
+
+  .summary-item.unmatched .summary-icon {
+    color: #ef4444;
+  }
+
+  .summary-label {
+    font-size: 0.875rem;
+    color: #6b7280;
+  }
+
+  .summary-value {
+    font-size: 1.25rem;
+    font-weight: 700;
+    color: #1f2937;
+  }
+
+  .summary-item.matched .summary-value {
+    color: #10b981;
+  }
+
+  .summary-item.unmatched .summary-value {
+    color: #ef4444;
+  }
+
+  .summary-unit {
+    font-size: 0.75rem;
+    color: #9ca3af;
+  }
+
+  @media (max-width: 640px) {
+    .result-summary {
+      flex-direction: column;
+      gap: 0.75rem;
+    }
+  }
+</style>

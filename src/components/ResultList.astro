@@ -1,0 +1,119 @@
+---
+import ResultSummary from './ResultSummary.astro';
+import ResultItem from './ResultItem.astro';
+
+interface Props {
+  id?: string;
+}
+
+const { id = 'result-list' } = Astro.props;
+---
+
+<div class="result-list-container" id={id}>
+  <div class="result-header-section">
+    <h2 class="result-title">検証結果</h2>
+    <div class="result-filter" id={`${id}-filter`}>
+      <button type="button" class="filter-button active" data-filter="all">
+        すべて
+      </button>
+      <button type="button" class="filter-button" data-filter="matched">
+        一致のみ
+      </button>
+      <button type="button" class="filter-button" data-filter="unmatched">
+        不一致のみ
+      </button>
+    </div>
+  </div>
+
+  <ResultSummary id={`${id}-summary`} />
+
+  <div class="result-items" id={`${id}-items`}>
+    <div class="result-empty">
+      検証を実行すると結果がここに表示されます
+    </div>
+  </div>
+
+  <ResultItem id="result-item-template" />
+</div>
+
+<style>
+  .result-list-container {
+    display: flex;
+    flex-direction: column;
+    gap: 1rem;
+  }
+
+  .result-header-section {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 1rem;
+  }
+
+  .result-title {
+    font-size: 1.25rem;
+    font-weight: 600;
+    color: #1f2937;
+    margin: 0;
+  }
+
+  .result-filter {
+    display: flex;
+    gap: 0.25rem;
+    background: #f3f4f6;
+    padding: 0.25rem;
+    border-radius: 0.5rem;
+  }
+
+  .filter-button {
+    padding: 0.5rem 1rem;
+    font-size: 0.875rem;
+    font-weight: 500;
+    color: #6b7280;
+    background: transparent;
+    border: none;
+    border-radius: 0.375rem;
+    cursor: pointer;
+    transition: all 0.2s;
+  }
+
+  .filter-button:hover {
+    color: #374151;
+  }
+
+  .filter-button.active {
+    background: #ffffff;
+    color: #1f2937;
+    box-shadow: 0 1px 2px rgba(0, 0, 0, 0.05);
+  }
+
+  .result-items {
+    display: flex;
+    flex-direction: column;
+    gap: 0.75rem;
+    max-height: 500px;
+    overflow-y: auto;
+    overflow-x: hidden;
+    padding-right: 0.5rem;
+    min-width: 0;
+  }
+
+  .result-empty {
+    text-align: center;
+    padding: 3rem 1rem;
+    color: #9ca3af;
+    font-size: 0.875rem;
+  }
+
+  @media (max-width: 640px) {
+    .result-header-section {
+      flex-direction: column;
+      align-items: stretch;
+    }
+
+    .result-filter {
+      justify-content: center;
+    }
+  }
+</style>

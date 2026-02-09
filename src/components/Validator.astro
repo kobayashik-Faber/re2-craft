@@ -1,0 +1,421 @@
+---
+import RegexInput from './RegexInput.astro';
+import UrlTextarea from './UrlTextarea.astro';
+import PatternSelector from './PatternSelector.astro';
+import ResultList from './ResultList.astro';
+import ErrorDisplay from './ErrorDisplay.astro';
+import URLRegexBuilder from './URLRegexBuilder.astro';
+---
+
+<div class="validator" id="validator">
+  <div class="validator-inputs">
+    <div class="input-mode-tabs" id="input-mode-tabs">
+      <button type="button" class="mode-tab active" data-mode="builder">GUI ビルダー</button>
+      <button type="button" class="mode-tab" data-mode="manual">手動入力</button>
+    </div>
+
+    <div class="input-mode-content" id="builder-mode">
+      <URLRegexBuilder />
+    </div>
+
+    <div class="input-mode-content" id="manual-mode" hidden>
+      <section class="input-section">
+        <PatternSelector id="pattern-selector" />
+      </section>
+
+      <section class="input-section">
+        <RegexInput id="regex-input" />
+      </section>
+    </div>
+
+    <section class="input-section">
+      <UrlTextarea id="url-textarea" />
+    </section>
+
+    <div class="action-section">
+      <button type="button" class="validate-button" id="validate-button">
+        <span class="button-text">検証を実行</span>
+        <span class="button-loading" hidden>
+          <svg class="spinner" viewBox="0 0 24 24">
+            <circle cx="12" cy="12" r="10" stroke="currentColor" stroke-width="3" fill="none" stroke-dasharray="31.4 31.4" />
+          </svg>
+          検証中...
+        </span>
+      </button>
+    </div>
+
+    <ErrorDisplay id="error-display" />
+  </div>
+
+  <div class="validator-results">
+    <ResultList id="result-list" />
+  </div>
+</div>
+
+<script>
+  import { PatternAnalyzer } from '@/lib/pattern-analyzer';
+  import { RE2Engine } from '@/lib/re2-engine';
+  import { SAMPLE_PATTERNS } from '@/lib/sample-patterns';
+  import { createHighlightSegments, renderHighlightHTML, renderErrorMessages } from '@/lib/syntax-highlighter';
+  import { validateInputs, parseUrls, countValidUrls } from '@/lib/validator';
+  import { renderResults, updateSummary, type FilterType } from '@/lib/result-renderer';
+  import type { ValidationResult, PatternAnalysisResult } from '@/lib/types';
+
+  const analyzer = new PatternAnalyzer();
+  const engine = new RE2Engine();
+
+  // Mode elements
+  const modeTabs = document.querySelectorAll('.mode-tab');
+  const builderMode = document.getElementById('builder-mode') as HTMLDivElement;
+  const manualMode = document.getElementById('manual-mode') as HTMLDivElement;
+  const urlRegexBuilder = document.getElementById('url-regex-builder') as HTMLDivElement;
+
+  // DOM Elements
+  const regexInput = document.getElementById('regex-input') as HTMLInputElement;
+  const highlightLayer = document.getElementById('regex-input-highlight') as HTMLDivElement;
+  const errorMessages = document.getElementById('regex-input-errors') as HTMLDivElement;
+  const urlTextarea = document.getElementById('url-textarea') as HTMLTextAreaElement;
+  const urlCount = document.getElementById('url-textarea-count') as HTMLDivElement;
+  const validateButton = document.getElementById('validate-button') as HTMLButtonElement;
+  const errorDisplay = document.getElementById('error-display') as HTMLDivElement;
+  const resultSummary = document.getElementById('result-list-summary') as HTMLDivElement;
+  const resultItems = document.getElementById('result-list-items') as HTMLDivElement;
+  const resultTemplate = document.getElementById('result-item-template') as HTMLTemplateElement;
+  const filterButtons = document.querySelectorAll('#result-list-filter .filter-button');
+  const patternButtons = document.querySelectorAll('#pattern-selector .pattern-button');
+
+  let currentMode: 'builder' | 'manual' = 'builder';
+  let currentFilter: FilterType = 'all';
+  let currentResults: ValidationResult | null = null;
+  let debounceTimer: ReturnType<typeof setTimeout> | null = null;
+  let currentBuilderPattern: string = '^https://';
+
+  // Mode switching
+  function setMode(mode: 'builder' | 'manual') {
+    currentMode = mode;
+
+    modeTabs.forEach((tab) => {
+      tab.classList.toggle('active', tab.getAttribute('data-mode') === mode);
+    });
+
+    builderMode.hidden = mode !== 'builder';
+    manualMode.hidden = mode !== 'manual';
+
+    // When switching to manual, copy builder pattern if there is one
+    if (mode === 'manual' && currentBuilderPattern) {
+      regexInput.value = currentBuilderPattern;
+      analyzePattern(currentBuilderPattern);
+    }
+  }
+
+  // Get current pattern based on mode
+  function getCurrentPattern(): string {
+    if (currentMode === 'builder') {
+      const previewPattern = document.getElementById('preview-pattern');
+      return previewPattern?.textContent ?? '^https://';
+    }
+    return regexInput.value;
+  }
+
+  // Pattern analysis on input
+  function analyzePattern(pattern: string): PatternAnalysisResult {
+    const result = analyzer.analyze(pattern);
+
+    // Update highlight
+    const segments = createHighlightSegments(pattern, result.unsupportedSyntax);
+    highlightLayer.innerHTML = renderHighlightHTML(segments);
+
+    // Update error messages
+    errorMessages.innerHTML = renderErrorMessages(result.unsupportedSyntax);
+
+    // Update input styling
+    if (result.unsupportedSyntax.length > 0) {
+      regexInput.classList.add('has-error');
+    } else {
+      regexInput.classList.remove('has-error');
+    }
+
+    return result;
+  }
+
+  // Debounced pattern analysis
+  function debouncedAnalyze() {
+    if (debounceTimer) {
+      clearTimeout(debounceTimer);
+    }
+    debounceTimer = setTimeout(() => {
+      analyzePattern(regexInput.value);
+    }, 150);
+  }
+
+  // URL count update
+  function updateUrlCount() {
+    const count = countValidUrls(urlTextarea.value);
+    const countNumber = urlCount.querySelector('.count-number');
+    if (countNumber) {
+      countNumber.textContent = String(count);
+    }
+  }
+
+  // Show error
+  function showError(title: string, message: string) {
+    const titleEl = errorDisplay.querySelector('.error-title');
+    const messageEl = errorDisplay.querySelector('.error-message');
+    if (titleEl) titleEl.textContent = title;
+    if (messageEl) messageEl.textContent = message;
+    errorDisplay.hidden = false;
+  }
+
+  // Hide error
+  function hideError() {
+    errorDisplay.hidden = true;
+  }
+
+  // Validate
+  async function validate() {
+    hideError();
+
+    const pattern = getCurrentPattern();
+    const urls = urlTextarea.value;
+
+    // Input validation
+    const inputValidation = validateInputs(pattern, urls);
+    if (!inputValidation.isValid) {
+      const error = inputValidation.errors[0];
+      showError('入力エラー', error.message);
+      return;
+    }
+
+    // Show loading state
+    const buttonText = validateButton.querySelector('.button-text') as HTMLElement;
+    const buttonLoading = validateButton.querySelector('.button-loading') as HTMLElement;
+    buttonText.hidden = true;
+    buttonLoading.hidden = false;
+    validateButton.disabled = true;
+
+    try {
+      // Small delay for UI feedback
+      await new Promise(resolve => setTimeout(resolve, 50));
+
+      // Execute validation
+      const urlList = parseUrls(urls);
+      const result = engine.validate(pattern, urlList);
+
+      if (!result.success && result.error) {
+        showError(
+          result.error.type === 'COMPILE_ERROR' ? '正規表現の構文エラー' : '入力エラー',
+          result.error.message
+        );
+        return;
+      }
+
+      // Store results and render
+      currentResults = result;
+      updateSummary(resultSummary, result.summary);
+      renderResults(resultItems, resultTemplate, result.results, currentFilter);
+
+    } finally {
+      // Reset button state
+      buttonText.hidden = false;
+      buttonLoading.hidden = true;
+      validateButton.disabled = false;
+    }
+  }
+
+  // Filter change
+  function setFilter(filter: FilterType) {
+    currentFilter = filter;
+
+    // Update button states
+    filterButtons.forEach(btn => {
+      btn.classList.toggle('active', btn.getAttribute('data-filter') === filter);
+    });
+
+    // Re-render results
+    if (currentResults) {
+      renderResults(resultItems, resultTemplate, currentResults.results, filter);
+    }
+  }
+
+  // Sample pattern selection
+  function selectPattern(index: number) {
+    const sample = SAMPLE_PATTERNS[index];
+    if (sample) {
+      regexInput.value = sample.pattern;
+      analyzePattern(sample.pattern);
+
+      // Update button states
+      patternButtons.forEach((btn, i) => {
+        btn.classList.toggle('selected', i === index);
+      });
+    }
+  }
+
+  // Mode tab event listeners
+  modeTabs.forEach((tab) => {
+    tab.addEventListener('click', () => {
+      const mode = tab.getAttribute('data-mode') as 'builder' | 'manual';
+      setMode(mode);
+    });
+  });
+
+  // Apply pattern from builder
+  urlRegexBuilder.addEventListener('applypattern', ((e: CustomEvent<string>) => {
+    currentBuilderPattern = e.detail;
+    // Auto-run validation
+    validate();
+  }) as EventListener);
+
+  // Event listeners
+  regexInput.addEventListener('input', debouncedAnalyze);
+  urlTextarea.addEventListener('input', updateUrlCount);
+  validateButton.addEventListener('click', validate);
+
+  filterButtons.forEach(btn => {
+    btn.addEventListener('click', () => {
+      const filter = btn.getAttribute('data-filter') as FilterType;
+      setFilter(filter);
+    });
+  });
+
+  patternButtons.forEach((btn, index) => {
+    btn.addEventListener('click', () => selectPattern(index));
+  });
+
+  // Sync highlight scroll with input
+  regexInput.addEventListener('scroll', () => {
+    highlightLayer.scrollLeft = regexInput.scrollLeft;
+  });
+
+  // Initial state
+  updateUrlCount();
+</script>
+
+<style>
+  .validator {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 2rem;
+    max-width: 1400px;
+    margin: 0 auto;
+    overflow: hidden;
+  }
+
+  .validator-inputs {
+    display: flex;
+    flex-direction: column;
+    gap: 1.5rem;
+    min-width: 0;
+    overflow: hidden;
+  }
+
+  .validator-results {
+    min-height: 400px;
+    min-width: 0;
+    overflow: hidden;
+  }
+
+  .input-mode-tabs {
+    display: flex;
+    gap: 0.25rem;
+    background: #f3f4f6;
+    padding: 0.25rem;
+    border-radius: 0.5rem;
+  }
+
+  .mode-tab {
+    flex: 1;
+    padding: 0.625rem 1rem;
+    font-size: 0.875rem;
+    font-weight: 500;
+    color: #6b7280;
+    background: transparent;
+    border: none;
+    border-radius: 0.375rem;
+    cursor: pointer;
+    transition: all 0.2s;
+  }
+
+  .mode-tab:hover {
+    color: #374151;
+  }
+
+  .mode-tab.active {
+    color: #1f2937;
+    background: #ffffff;
+    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.1);
+  }
+
+  .input-mode-content[hidden] {
+    display: none;
+  }
+
+  .input-section {
+    display: flex;
+    flex-direction: column;
+  }
+
+  .action-section {
+    display: flex;
+    justify-content: flex-start;
+  }
+
+  .validate-button {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 0.5rem;
+    padding: 0.75rem 2rem;
+    font-size: 1rem;
+    font-weight: 600;
+    color: #ffffff;
+    background: #3b82f6;
+    border: none;
+    border-radius: 0.5rem;
+    cursor: pointer;
+    transition: background-color 0.2s;
+    min-width: 160px;
+  }
+
+  .validate-button:hover:not(:disabled) {
+    background: #2563eb;
+  }
+
+  .validate-button:focus {
+    outline: none;
+    box-shadow: 0 0 0 3px rgba(59, 130, 246, 0.3);
+  }
+
+  .validate-button:disabled {
+    opacity: 0.7;
+    cursor: not-allowed;
+  }
+
+  .button-text[hidden],
+  .button-loading[hidden] {
+    display: none;
+  }
+
+  .button-loading {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.5rem;
+  }
+
+  .spinner {
+    width: 1.25rem;
+    height: 1.25rem;
+    animation: spin 1s linear infinite;
+  }
+
+  @keyframes spin {
+    from { transform: rotate(0deg); }
+    to { transform: rotate(360deg); }
+  }
+
+  @media (max-width: 1024px) {
+    .validator {
+      grid-template-columns: 1fr;
+    }
+  }
+</style>

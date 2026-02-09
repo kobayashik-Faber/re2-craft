@@ -1,0 +1,150 @@
+---
+interface Props {
+  id?: string;
+}
+
+const { id = 'result-item-template' } = Astro.props;
+---
+
+<template id={id}>
+  <div class="result-item" data-matches="">
+    <div class="result-header">
+      <span class="result-status">
+        <span class="status-icon"></span>
+        <span class="status-text"></span>
+      </span>
+      <span class="result-line-number"></span>
+    </div>
+    <div class="result-url"></div>
+    <div class="result-match-highlight"></div>
+    <div class="result-groups"></div>
+  </div>
+</template>
+
+<style is:global>
+  .result-item {
+    padding: 1rem;
+    background: #ffffff;
+    border: 1px solid #e5e7eb;
+    border-radius: 0.5rem;
+    transition: border-color 0.2s;
+    min-width: 0;
+    overflow: hidden;
+  }
+
+  .result-item[data-matches='true'] {
+    border-left: 4px solid #10b981;
+  }
+
+  .result-item[data-matches='false'] {
+    border-left: 4px solid #ef4444;
+  }
+
+  .result-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    margin-bottom: 0.5rem;
+  }
+
+  .result-status {
+    display: flex;
+    align-items: center;
+    gap: 0.375rem;
+    font-size: 0.875rem;
+    font-weight: 500;
+  }
+
+  .result-item[data-matches='true'] .result-status {
+    color: #10b981;
+  }
+
+  .result-item[data-matches='false'] .result-status {
+    color: #ef4444;
+  }
+
+  .status-icon::before {
+    content: '✓';
+  }
+
+  .result-item[data-matches='false'] .status-icon::before {
+    content: '✗';
+  }
+
+  .result-line-number {
+    font-size: 0.75rem;
+    color: #9ca3af;
+  }
+
+  .result-url {
+    font-family: 'Consolas', 'Monaco', 'Courier New', monospace;
+    font-size: 0.875rem;
+    color: #374151;
+    word-break: break-all;
+    padding: 0.5rem;
+    background: #f9fafb;
+    border-radius: 0.25rem;
+  }
+
+  .result-match-highlight {
+    font-family: 'Consolas', 'Monaco', 'Courier New', monospace;
+    font-size: 0.875rem;
+    margin-top: 0.5rem;
+    display: none;
+    word-break: break-all;
+    overflow-wrap: anywhere;
+  }
+
+  .result-item[data-matches='true'] .result-match-highlight {
+    display: block;
+  }
+
+  .result-match-highlight .match {
+    background-color: #d1fae5;
+    padding: 0.125rem 0.25rem;
+    border-radius: 0.125rem;
+    font-weight: 500;
+  }
+
+  .result-groups {
+    margin-top: 0.75rem;
+    display: none;
+  }
+
+  .result-groups.has-groups {
+    display: block;
+  }
+
+  .result-groups-title {
+    font-size: 0.75rem;
+    font-weight: 600;
+    color: #6b7280;
+    margin-bottom: 0.375rem;
+  }
+
+  .result-group-list {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+  }
+
+  .result-group-item {
+    display: flex;
+    align-items: center;
+    gap: 0.25rem;
+    padding: 0.25rem 0.5rem;
+    background: #f3f4f6;
+    border-radius: 0.25rem;
+    font-size: 0.75rem;
+  }
+
+  .group-name {
+    color: #6b7280;
+  }
+
+  .group-value {
+    font-family: 'Consolas', 'Monaco', 'Courier New', monospace;
+    color: #1f2937;
+    font-weight: 500;
+  }
+</style>

@@ -1,0 +1,904 @@
+---
+const keyConditionOptions = [
+  { value: 'exact', label: '完全一致' },
+  { value: 'prefix', label: '前方一致' },
+  { value: 'suffix', label: '後方一致' },
+  { value: 'contains', label: '含む' },
+];
+
+const valueConditionOptions = [
+  { value: 'exact', label: '完全一致' },
+  { value: 'prefix', label: '前方一致' },
+  { value: 'suffix', label: '後方一致' },
+  { value: 'contains', label: '含む' },
+  { value: 'any', label: '任意' },
+];
+---
+
+<div class="query-param-builder" id="query-param-builder">
+  <div class="query-header">
+    <span class="query-title">クエリパラメータ</span>
+    <div class="logic-toggle">
+      <button type="button" class="logic-button active" data-logic="AND">AND</button>
+      <button type="button" class="logic-button" data-logic="OR">OR</button>
+    </div>
+  </div>
+
+  <div class="query-params-list" id="query-params-list">
+    <!-- Dynamic params will be added here -->
+  </div>
+
+  <button type="button" class="add-param-button" id="add-param-button">
+    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+      <line x1="12" y1="5" x2="12" y2="19"></line>
+      <line x1="5" y1="12" x2="19" y2="12"></line>
+    </svg>
+    パラメータを追加
+  </button>
+</div>
+
+<!-- メインのクエリパラメータ行テンプレート -->
+<template id="query-param-template">
+  <div class="query-param-row" data-param-id="" data-negate="false">
+    <button type="button" class="negate-toggle" title="否定条件に切り替え">
+      <span class="negate-label">NOT</span>
+    </button>
+    <div class="param-field">
+      <label class="param-label">キー</label>
+      <div class="param-input-group">
+        <select class="param-condition key-condition">
+          {keyConditionOptions.map((opt) => (
+            <option value={opt.value}>{opt.label}</option>
+          ))}
+        </select>
+        <input type="text" class="param-input key-input" placeholder="key" />
+      </div>
+    </div>
+    <span class="param-equals">=</span>
+    <div class="param-field param-values-field">
+      <label class="param-label">値</label>
+      <div class="param-values-container">
+        <!-- メイン値 -->
+        <div class="param-value-row main-value-row">
+          <select class="param-condition value-condition">
+            {valueConditionOptions.map((opt) => (
+              <option value={opt.value}>{opt.label}</option>
+            ))}
+          </select>
+          <input type="text" class="param-input value-input" placeholder="value" />
+          <button type="button" class="add-and-group-button" title="AND グループを追加">
+            <span class="and-button-label">+AND</span>
+          </button>
+        </div>
+        <!-- AND グループコンテナ -->
+        <div class="and-groups-container"></div>
+      </div>
+    </div>
+    <button type="button" class="remove-param-button" title="削除">
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+        <line x1="18" y1="6" x2="6" y2="18"></line>
+        <line x1="6" y1="6" x2="18" y2="18"></line>
+      </svg>
+    </button>
+  </div>
+</template>
+
+<!-- 値グループテンプレート -->
+<template id="and-group-template">
+  <div class="value-group" data-group-id="" data-logic="AND">
+    <div class="group-header">
+      <button type="button" class="group-logic-toggle" title="クリックで AND/OR を切り替え">
+        <span class="group-logic-label">AND</span>
+      </button>
+      <button type="button" class="remove-group-button" title="このグループを削除">
+        <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+          <line x1="18" y1="6" x2="6" y2="18"></line>
+          <line x1="6" y1="6" x2="18" y2="18"></line>
+        </svg>
+      </button>
+    </div>
+    <div class="or-conditions-container">
+      <!-- OR 条件が追加される -->
+    </div>
+    <button type="button" class="add-or-condition-button" title="OR 条件を追加">
+      <span class="or-button-label">+OR</span>
+    </button>
+  </div>
+</template>
+
+<!-- OR 条件テンプレート -->
+<template id="or-condition-template">
+  <div class="or-condition-row">
+    <span class="or-label-indicator"></span>
+    <select class="param-condition or-condition-select">
+      {valueConditionOptions.map((opt) => (
+        <option value={opt.value}>{opt.label}</option>
+      ))}
+    </select>
+    <input type="text" class="param-input or-condition-input" placeholder="value" />
+    <button type="button" class="remove-or-condition-button" title="この条件を削除">
+      <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+        <line x1="18" y1="6" x2="6" y2="18"></line>
+        <line x1="6" y1="6" x2="18" y2="18"></line>
+      </svg>
+    </button>
+  </div>
+</template>
+
+<script>
+  import { generateParamId, generateGroupId } from '@/lib/url-regex-builder';
+  import type { QueryParamConfig, QueryConfig, QueryValueConfig, ValueConditionGroup, MatchCondition } from '@/lib/types';
+
+  const container = document.getElementById('query-param-builder') as HTMLDivElement;
+  const paramsList = document.getElementById('query-params-list') as HTMLDivElement;
+  const template = document.getElementById('query-param-template') as HTMLTemplateElement;
+  const andGroupTemplate = document.getElementById('and-group-template') as HTMLTemplateElement;
+  const orConditionTemplate = document.getElementById('or-condition-template') as HTMLTemplateElement;
+  const addButton = document.getElementById('add-param-button') as HTMLButtonElement;
+  const logicButtons = container.querySelectorAll('.logic-button');
+
+  let currentLogic: 'AND' | 'OR' = 'AND';
+
+  // OR 条件を追加
+  function addOrCondition(groupEl: HTMLDivElement, config?: QueryValueConfig, defaultCondition?: string) {
+    const orContainer = groupEl.querySelector('.or-conditions-container') as HTMLDivElement;
+    const clone = orConditionTemplate.content.cloneNode(true) as DocumentFragment;
+    const row = clone.querySelector('.or-condition-row') as HTMLDivElement;
+
+    const conditionSelect = row.querySelector('.or-condition-select') as HTMLSelectElement;
+    const input = row.querySelector('.or-condition-input') as HTMLInputElement;
+    const orLabel = row.querySelector('.or-label-indicator') as HTMLSpanElement;
+
+    // 最初の条件かどうかで OR ラベルを表示
+    const isFirst = orContainer.children.length === 0;
+    orLabel.textContent = isFirst ? '' : 'OR';
+    orLabel.classList.toggle('visible', !isFirst);
+
+    if (config) {
+      conditionSelect.value = config.condition;
+      input.value = config.value;
+    } else if (defaultCondition) {
+      conditionSelect.value = defaultCondition;
+    }
+
+    // 削除ボタン
+    const removeButton = row.querySelector('.remove-or-condition-button') as HTMLButtonElement;
+    removeButton.addEventListener('click', () => {
+      row.remove();
+      updateOrLabels(orContainer);
+      // グループ内の条件が0になったらグループを削除
+      if (orContainer.children.length === 0) {
+        groupEl.remove();
+      }
+      notifyChange();
+    });
+
+    conditionSelect.addEventListener('change', notifyChange);
+    input.addEventListener('input', notifyChange);
+
+    orContainer.appendChild(clone);
+    notifyChange();
+  }
+
+  // OR ラベルを更新
+  function updateOrLabels(orContainer: HTMLDivElement) {
+    const rows = orContainer.querySelectorAll('.or-condition-row');
+    rows.forEach((row, index) => {
+      const label = row.querySelector('.or-label-indicator') as HTMLSpanElement;
+      label.textContent = index === 0 ? '' : 'OR';
+      label.classList.toggle('visible', index !== 0);
+    });
+  }
+
+  // グループの logic 表示を更新
+  function updateGroupLogicDisplay(groupEl: HTMLDivElement) {
+    const logic = groupEl.dataset.logic ?? 'AND';
+    const label = groupEl.querySelector('.group-logic-label') as HTMLSpanElement;
+    label.textContent = logic;
+    label.classList.toggle('logic-and', logic === 'AND');
+    label.classList.toggle('logic-or', logic === 'OR');
+  }
+
+  // 値グループを追加
+  function addAndGroup(paramRow: HTMLDivElement, groupConfig?: ValueConditionGroup, defaultCondition?: string) {
+    const andContainer = paramRow.querySelector('.and-groups-container') as HTMLDivElement;
+    const clone = andGroupTemplate.content.cloneNode(true) as DocumentFragment;
+    const groupEl = clone.querySelector('.value-group') as HTMLDivElement;
+
+    const groupId = groupConfig?.id ?? generateGroupId();
+    groupEl.dataset.groupId = groupId;
+    groupEl.dataset.logic = groupConfig?.logic ?? 'AND';
+
+    // Logic トグル
+    const logicToggle = groupEl.querySelector('.group-logic-toggle') as HTMLButtonElement;
+    logicToggle.addEventListener('click', () => {
+      const currentLogic = groupEl.dataset.logic ?? 'AND';
+      groupEl.dataset.logic = currentLogic === 'AND' ? 'OR' : 'AND';
+      updateGroupLogicDisplay(groupEl);
+      notifyChange();
+    });
+
+    // グループ削除ボタン
+    const removeGroupButton = groupEl.querySelector('.remove-group-button') as HTMLButtonElement;
+    removeGroupButton.addEventListener('click', () => {
+      groupEl.remove();
+      notifyChange();
+    });
+
+    // OR 条件追加ボタン
+    const addOrButton = groupEl.querySelector('.add-or-condition-button') as HTMLButtonElement;
+    addOrButton.addEventListener('click', () => {
+      const orContainer = groupEl.querySelector('.or-conditions-container') as HTMLDivElement;
+      const lastCondition = orContainer.querySelector('.or-condition-row:last-child .or-condition-select') as HTMLSelectElement | null;
+      const lastConditionValue = lastCondition?.value ?? defaultCondition ?? 'exact';
+      addOrCondition(groupEl, undefined, lastConditionValue);
+    });
+
+    andContainer.appendChild(clone);
+
+    // 既存の条件を追加、または最初の空の条件を追加
+    const addedGroup = andContainer.lastElementChild as HTMLDivElement;
+    updateGroupLogicDisplay(addedGroup);
+
+    if (groupConfig && groupConfig.conditions.length > 0) {
+      groupConfig.conditions.forEach((c, index) => {
+        addOrCondition(addedGroup, c, index === 0 ? defaultCondition : undefined);
+      });
+    } else {
+      addOrCondition(addedGroup, undefined, defaultCondition);
+    }
+
+    notifyChange();
+  }
+
+  function addParam(config?: Partial<QueryParamConfig>) {
+    const clone = template.content.cloneNode(true) as DocumentFragment;
+    const row = clone.querySelector('.query-param-row') as HTMLDivElement;
+    const paramId = config?.id ?? generateParamId();
+
+    row.dataset.paramId = paramId;
+
+    // Set values if provided
+    if (config) {
+      const keyCondition = row.querySelector('.key-condition') as HTMLSelectElement;
+      const keyInput = row.querySelector('.key-input') as HTMLInputElement;
+      const valueCondition = row.querySelector('.value-condition') as HTMLSelectElement;
+      const valueInput = row.querySelector('.value-input') as HTMLInputElement;
+
+      if (config.keyCondition) keyCondition.value = config.keyCondition;
+      if (config.key) keyInput.value = config.key;
+      if (config.valueCondition) valueCondition.value = config.valueCondition;
+      if (config.value) valueInput.value = config.value;
+
+      // Set negate state
+      if (config.negate) {
+        row.dataset.negate = 'true';
+      }
+    }
+
+    // Add event listeners
+    const removeButton = row.querySelector('.remove-param-button') as HTMLButtonElement;
+    removeButton.addEventListener('click', () => {
+      row.remove();
+      notifyChange();
+    });
+
+    // Negate toggle
+    const negateToggle = row.querySelector('.negate-toggle') as HTMLButtonElement;
+    negateToggle.addEventListener('click', () => {
+      const isNegated = row.dataset.negate === 'true';
+      row.dataset.negate = isNegated ? 'false' : 'true';
+      notifyChange();
+    });
+
+    // AND グループ追加ボタン
+    const addAndGroupButton = row.querySelector('.add-and-group-button') as HTMLButtonElement;
+    addAndGroupButton.addEventListener('click', () => {
+      const valueCondition = row.querySelector('.value-condition') as HTMLSelectElement;
+      addAndGroup(row, undefined, valueCondition.value);
+    });
+
+    // Add change listeners to inputs
+    row.querySelectorAll('input, select').forEach((el) => {
+      el.addEventListener('change', notifyChange);
+      el.addEventListener('input', notifyChange);
+    });
+
+    paramsList.appendChild(clone);
+
+    // Add valueGroups if provided
+    if (config?.valueGroups && config.valueGroups.length > 0) {
+      const addedRow = paramsList.lastElementChild as HTMLDivElement;
+      const valueCondition = addedRow.querySelector('.value-condition') as HTMLSelectElement;
+      config.valueGroups.forEach((group) => {
+        addAndGroup(addedRow, group, valueCondition.value);
+      });
+    }
+
+    notifyChange();
+  }
+
+  function getConfig(): QueryConfig {
+    const params: QueryParamConfig[] = [];
+    const rows = paramsList.querySelectorAll('.query-param-row');
+
+    rows.forEach((row) => {
+      const rowDiv = row as HTMLDivElement;
+      const paramId = rowDiv.dataset.paramId ?? generateParamId();
+      const negate = rowDiv.dataset.negate === 'true';
+      const keyCondition = (row.querySelector('.key-condition') as HTMLSelectElement).value as Exclude<MatchCondition, 'notContains' | 'any' | 'none'>;
+      const key = (row.querySelector('.key-input') as HTMLInputElement).value;
+      const valueCondition = (row.querySelector('.value-condition') as HTMLSelectElement).value as Exclude<MatchCondition, 'notContains' | 'none'>;
+      const value = (row.querySelector('.value-input') as HTMLInputElement).value;
+
+      // Collect value groups
+      const valueGroupElements = row.querySelectorAll('.value-group');
+      const valueGroups: ValueConditionGroup[] = [];
+
+      valueGroupElements.forEach((groupEl) => {
+        const groupDiv = groupEl as HTMLDivElement;
+        const groupId = groupDiv.dataset.groupId ?? generateGroupId();
+        const logic = (groupDiv.dataset.logic ?? 'AND') as 'AND' | 'OR';
+
+        const orConditions = groupEl.querySelectorAll('.or-condition-row');
+        const conditions: QueryValueConfig[] = [];
+
+        orConditions.forEach((orRow) => {
+          const condition = (orRow.querySelector('.or-condition-select') as HTMLSelectElement).value as Exclude<MatchCondition, 'notContains' | 'none'>;
+          const val = (orRow.querySelector('.or-condition-input') as HTMLInputElement).value;
+          conditions.push({ condition, value: val });
+        });
+
+        if (conditions.length > 0) {
+          valueGroups.push({ id: groupId, logic, conditions });
+        }
+      });
+
+      params.push({
+        id: paramId,
+        keyCondition,
+        key,
+        valueCondition,
+        value,
+        valueGroups: valueGroups.length > 0 ? valueGroups : undefined,
+        negate,
+      });
+    });
+
+    return {
+      logic: currentLogic,
+      params,
+    };
+  }
+
+  function notifyChange() {
+    const config = getConfig();
+    const event = new CustomEvent('querychange', { detail: config, bubbles: true });
+    container.dispatchEvent(event);
+  }
+
+  // Logic toggle
+  logicButtons.forEach((btn) => {
+    btn.addEventListener('click', () => {
+      logicButtons.forEach((b) => b.classList.remove('active'));
+      btn.classList.add('active');
+      currentLogic = btn.getAttribute('data-logic') as 'AND' | 'OR';
+      notifyChange();
+    });
+  });
+
+  // Add param button
+  addButton.addEventListener('click', () => addParam());
+
+  // Expose methods for external use
+  (window as any).queryParamBuilder = {
+    addParam,
+    getConfig,
+    setConfig: (config: QueryConfig) => {
+      // Clear existing params
+      paramsList.innerHTML = '';
+
+      // Set logic
+      currentLogic = config.logic;
+      logicButtons.forEach((btn) => {
+        btn.classList.toggle('active', btn.getAttribute('data-logic') === config.logic);
+      });
+
+      // Add params
+      config.params.forEach((param) => addParam(param));
+    },
+  };
+</script>
+
+<style>
+  .query-param-builder {
+    display: flex;
+    flex-direction: column;
+    gap: 0.75rem;
+    min-width: 0;
+    overflow: hidden;
+  }
+
+  .query-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+  }
+
+  .query-title {
+    font-size: 0.875rem;
+    font-weight: 600;
+    color: #374151;
+  }
+
+  .logic-toggle {
+    display: flex;
+    gap: 0.25rem;
+    background: #f3f4f6;
+    padding: 0.125rem;
+    border-radius: 0.375rem;
+  }
+
+  .logic-button {
+    padding: 0.25rem 0.75rem;
+    font-size: 0.75rem;
+    font-weight: 500;
+    color: #6b7280;
+    background: transparent;
+    border: none;
+    border-radius: 0.25rem;
+    cursor: pointer;
+    transition: all 0.2s;
+  }
+
+  .logic-button:hover {
+    color: #374151;
+  }
+
+  .logic-button.active {
+    color: #1f2937;
+    background: #ffffff;
+    box-shadow: 0 1px 2px rgba(0, 0, 0, 0.05);
+  }
+
+  .query-params-list {
+    display: flex;
+    flex-direction: column;
+    gap: 0.5rem;
+    min-width: 0;
+    overflow: hidden;
+  }
+
+  .query-param-row {
+    display: flex;
+    align-items: flex-start;
+    gap: 0.5rem;
+    padding: 0.75rem;
+    background: #f9fafb;
+    border-radius: 0.5rem;
+    transition: background-color 0.2s;
+    min-width: 0;
+    overflow: hidden;
+    flex-wrap: wrap;
+  }
+
+  .query-param-row[data-negate='true'] {
+    background: #fef2f2;
+    border: 1px solid #fecaca;
+  }
+
+  .negate-toggle {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 0.25rem 0.5rem;
+    font-size: 0.625rem;
+    font-weight: 700;
+    color: #9ca3af;
+    background: transparent;
+    border: 1px solid #d1d5db;
+    border-radius: 0.25rem;
+    cursor: pointer;
+    transition: all 0.2s;
+    margin-top: 1.25rem;
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+  }
+
+  .negate-toggle:hover {
+    color: #ef4444;
+    border-color: #ef4444;
+  }
+
+  .query-param-row[data-negate='true'] .negate-toggle {
+    color: #ffffff;
+    background: #ef4444;
+    border-color: #ef4444;
+  }
+
+  .param-field {
+    display: flex;
+    flex-direction: column;
+    gap: 0.25rem;
+    flex: 1;
+    min-width: 0;
+  }
+
+  .param-label {
+    font-size: 0.625rem;
+    font-weight: 500;
+    color: #9ca3af;
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+  }
+
+  .param-input-group {
+    display: flex;
+    gap: 0.25rem;
+    min-width: 0;
+  }
+
+  .param-condition {
+    padding: 0.375rem 0.5rem;
+    font-size: 0.75rem;
+    color: #4b5563;
+    background: #ffffff;
+    border: 1px solid #d1d5db;
+    border-radius: 0.25rem;
+    cursor: pointer;
+    min-width: 70px;
+    flex-shrink: 0;
+  }
+
+  .param-condition:focus {
+    outline: none;
+    border-color: #3b82f6;
+  }
+
+  .param-input {
+    flex: 1;
+    padding: 0.375rem 0.5rem;
+    font-size: 0.875rem;
+    color: #1f2937;
+    background: #ffffff;
+    border: 1px solid #d1d5db;
+    border-radius: 0.25rem;
+    min-width: 50px;
+  }
+
+  .param-input:focus {
+    outline: none;
+    border-color: #3b82f6;
+  }
+
+  .param-equals {
+    font-size: 1rem;
+    font-weight: 500;
+    color: #9ca3af;
+    padding-top: 1.5rem;
+  }
+
+  .remove-param-button {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 28px;
+    height: 28px;
+    padding: 0;
+    color: #9ca3af;
+    background: transparent;
+    border: none;
+    border-radius: 0.25rem;
+    cursor: pointer;
+    transition: all 0.2s;
+    margin-top: 1.25rem;
+  }
+
+  .remove-param-button:hover {
+    color: #ef4444;
+    background: #fef2f2;
+  }
+
+  .add-param-button {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 0.375rem;
+    padding: 0.5rem 1rem;
+    font-size: 0.875rem;
+    font-weight: 500;
+    color: #3b82f6;
+    background: transparent;
+    border: 1px dashed #93c5fd;
+    border-radius: 0.375rem;
+    cursor: pointer;
+    transition: all 0.2s;
+  }
+
+  .add-param-button:hover {
+    background: #eff6ff;
+    border-color: #3b82f6;
+  }
+
+  .param-values-field {
+    flex: 1.5;
+  }
+
+  .param-values-container {
+    display: flex;
+    flex-direction: column;
+    gap: 0.5rem;
+  }
+
+  .param-value-row,
+  .main-value-row {
+    display: flex;
+    align-items: center;
+    gap: 0.25rem;
+    min-width: 0;
+  }
+
+  .add-and-group-button {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 0.25rem 0.5rem;
+    font-size: 0.625rem;
+    font-weight: 700;
+    color: #8b5cf6;
+    background: #ede9fe;
+    border: none;
+    border-radius: 0.25rem;
+    cursor: pointer;
+    transition: all 0.2s;
+    flex-shrink: 0;
+  }
+
+  .add-and-group-button:hover {
+    background: #ddd6fe;
+    color: #7c3aed;
+  }
+
+  .and-groups-container {
+    display: flex;
+    flex-direction: column;
+    gap: 0.5rem;
+  }
+
+  .value-group {
+    display: flex;
+    flex-direction: column;
+    gap: 0.25rem;
+    padding: 0.5rem;
+    background: #f3f4f6;
+    border-radius: 0.375rem;
+    border-left: 3px solid #8b5cf6;
+    transition: border-color 0.2s;
+  }
+
+  .value-group[data-logic='OR'] {
+    border-left-color: #f59e0b;
+  }
+
+  .group-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem;
+  }
+
+  .group-logic-toggle {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 0.125rem 0.5rem;
+    font-size: 0.625rem;
+    font-weight: 700;
+    border: none;
+    border-radius: 0.25rem;
+    cursor: pointer;
+    transition: all 0.2s;
+  }
+
+  .group-logic-label {
+    transition: color 0.2s;
+  }
+
+  .group-logic-label.logic-and {
+    color: #8b5cf6;
+    background: #ede9fe;
+  }
+
+  .group-logic-label.logic-or {
+    color: #f59e0b;
+    background: #fef3c7;
+  }
+
+  .group-logic-toggle:hover {
+    opacity: 0.8;
+  }
+
+  .group-logic-toggle .logic-and {
+    color: #8b5cf6;
+  }
+
+  .group-logic-toggle .logic-or {
+    color: #f59e0b;
+  }
+
+  .value-group[data-logic='AND'] .group-logic-toggle {
+    background: #ede9fe;
+  }
+
+  .value-group[data-logic='OR'] .group-logic-toggle {
+    background: #fef3c7;
+  }
+
+  .remove-group-button {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 20px;
+    height: 20px;
+    padding: 0;
+    color: #9ca3af;
+    background: transparent;
+    border: none;
+    border-radius: 0.25rem;
+    cursor: pointer;
+    transition: all 0.2s;
+  }
+
+  .remove-group-button:hover {
+    color: #ef4444;
+    background: #fef2f2;
+  }
+
+  .or-conditions-container {
+    display: flex;
+    flex-direction: column;
+    gap: 0.25rem;
+  }
+
+  .or-condition-row {
+    display: flex;
+    align-items: center;
+    gap: 0.25rem;
+  }
+
+  .or-label-indicator {
+    font-size: 0.625rem;
+    font-weight: 700;
+    color: #f59e0b;
+    width: 24px;
+    text-align: center;
+    flex-shrink: 0;
+  }
+
+  .or-label-indicator.visible {
+    background: #fef3c7;
+    padding: 0.125rem 0.25rem;
+    border-radius: 0.25rem;
+  }
+
+  .or-condition-select {
+    padding: 0.25rem 0.375rem;
+    font-size: 0.7rem;
+    color: #4b5563;
+    background: #ffffff;
+    border: 1px solid #d1d5db;
+    border-radius: 0.25rem;
+    cursor: pointer;
+    min-width: 60px;
+    flex-shrink: 0;
+  }
+
+  .or-condition-select:focus {
+    outline: none;
+    border-color: #3b82f6;
+  }
+
+  .or-condition-input {
+    flex: 1;
+    padding: 0.25rem 0.375rem;
+    font-size: 0.8rem;
+    min-width: 60px;
+  }
+
+  .remove-or-condition-button {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 18px;
+    height: 18px;
+    padding: 0;
+    color: #9ca3af;
+    background: transparent;
+    border: none;
+    border-radius: 0.25rem;
+    cursor: pointer;
+    transition: all 0.2s;
+    flex-shrink: 0;
+  }
+
+  .remove-or-condition-button:hover {
+    color: #ef4444;
+    background: #fef2f2;
+  }
+
+  .add-or-condition-button {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 0.25rem 0.5rem;
+    font-size: 0.625rem;
+    font-weight: 700;
+    color: #f59e0b;
+    background: #fef3c7;
+    border: none;
+    border-radius: 0.25rem;
+    cursor: pointer;
+    transition: all 0.2s;
+    align-self: flex-start;
+    margin-left: 24px;
+  }
+
+  .add-or-condition-button:hover {
+    background: #fde68a;
+    color: #d97706;
+  }
+
+  @media (max-width: 640px) {
+    .query-param-row {
+      flex-direction: column;
+      align-items: stretch;
+      gap: 0.75rem;
+      position: relative;
+    }
+
+    .negate-toggle {
+      position: absolute;
+      top: 0.5rem;
+      left: 0.5rem;
+      margin-top: 0;
+    }
+
+    .param-field {
+      width: 100%;
+    }
+
+    .param-input-group {
+      flex-direction: column;
+      gap: 0.375rem;
+    }
+
+    .param-condition {
+      width: 100%;
+      min-width: auto;
+    }
+
+    .param-input {
+      width: 100%;
+      min-width: auto;
+    }
+
+    .param-equals {
+      display: none;
+    }
+
+    .remove-param-button {
+      position: absolute;
+      top: 0.5rem;
+      right: 0.5rem;
+      margin-top: 0;
+    }
+
+    .or-condition-row {
+      flex-wrap: wrap;
+    }
+
+    .value-group {
+      margin-left: 0;
+    }
+  }
+</style>

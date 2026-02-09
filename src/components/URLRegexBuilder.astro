@@ -1,0 +1,479 @@
+---
+import ConditionSelect from './ConditionSelect.astro';
+import QueryParamBuilder from './QueryParamBuilder.astro';
+
+const pathConditionOptions = [
+  { value: 'any', label: '任意' },
+  { value: 'exact', label: '完全一致' },
+  { value: 'prefix', label: '前方一致' },
+  { value: 'suffix', label: '後方一致' },
+  { value: 'contains', label: '含む' },
+  { value: 'notContains', label: '含まない' },
+];
+
+const fragmentConditionOptions = [
+  { value: 'any', label: '任意' },
+  { value: 'none', label: 'なし' },
+  { value: 'exact', label: '完全一致' },
+  { value: 'prefix', label: '前方一致' },
+  { value: 'suffix', label: '後方一致' },
+  { value: 'contains', label: '含む' },
+  { value: 'notContains', label: '含まない' },
+];
+---
+
+<div class="url-regex-builder" id="url-regex-builder">
+  <div class="builder-section">
+    <h3 class="section-title">ベース URL</h3>
+    <div class="base-url-row">
+      <span class="protocol-prefix">https://</span>
+      <input
+        type="text"
+        id="domain-input"
+        class="domain-input"
+        placeholder="example.com"
+      />
+      <div class="match-type-toggle">
+        <button type="button" class="match-type-button active" data-type="startsWith">で始まる</button>
+        <button type="button" class="match-type-button" data-type="exact">完全一致</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="builder-section">
+    <h3 class="section-title">パス</h3>
+    <div class="condition-row">
+      <ConditionSelect
+        id="path-condition"
+        options={pathConditionOptions}
+        defaultValue="any"
+      />
+      <input
+        type="text"
+        id="path-value"
+        class="condition-input"
+        placeholder="/path/to/page"
+        disabled
+      />
+    </div>
+  </div>
+
+  <div class="builder-section">
+    <h3 class="section-title">フラグメント (#)</h3>
+    <div class="condition-row">
+      <ConditionSelect
+        id="fragment-condition"
+        options={fragmentConditionOptions}
+        defaultValue="any"
+      />
+      <input
+        type="text"
+        id="fragment-value"
+        class="condition-input"
+        placeholder="section"
+        disabled
+      />
+    </div>
+  </div>
+
+  <div class="builder-section">
+    <QueryParamBuilder />
+  </div>
+
+  <div class="builder-section preview-section">
+    <h3 class="section-title">生成された正規表現</h3>
+    <div class="re2-warning" id="re2-warning" style="display: none;">
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+        <path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"></path>
+        <line x1="12" y1="9" x2="12" y2="13"></line>
+        <line x1="12" y1="17" x2="12.01" y2="17"></line>
+      </svg>
+      <span>この正規表現は先読み構文を含むため、RE2 では使用できません</span>
+    </div>
+    <div class="preview-container">
+      <code class="preview-pattern" id="preview-pattern">^https://</code>
+      <button type="button" class="copy-button" id="copy-button" title="コピー">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+          <rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect>
+          <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path>
+        </svg>
+      </button>
+    </div>
+    <button type="button" class="apply-button" id="apply-button">
+      正規表現を適用
+    </button>
+  </div>
+</div>
+
+<script>
+  import { buildUrlRegex, getDefaultConfig } from '@/lib/url-regex-builder';
+  import type { URLRegexConfig, MatchCondition, QueryConfig } from '@/lib/types';
+
+  const container = document.getElementById('url-regex-builder') as HTMLDivElement;
+  const domainInput = document.getElementById('domain-input') as HTMLInputElement;
+  const matchTypeButtons = container.querySelectorAll('.match-type-button');
+  const pathCondition = document.getElementById('path-condition') as HTMLSelectElement;
+  const pathValue = document.getElementById('path-value') as HTMLInputElement;
+  const fragmentCondition = document.getElementById('fragment-condition') as HTMLSelectElement;
+  const fragmentValue = document.getElementById('fragment-value') as HTMLInputElement;
+  const previewPattern = document.getElementById('preview-pattern') as HTMLElement;
+  const copyButton = document.getElementById('copy-button') as HTMLButtonElement;
+  const applyButton = document.getElementById('apply-button') as HTMLButtonElement;
+  const queryParamBuilder = document.getElementById('query-param-builder') as HTMLDivElement;
+  const re2Warning = document.getElementById('re2-warning') as HTMLDivElement;
+
+  let config: URLRegexConfig = getDefaultConfig();
+
+  // 先読み構文を検出（RE2 非対応）
+  function hasLookahead(pattern: string): boolean {
+    return /\(\?[=!]/.test(pattern);
+  }
+
+  function updatePreview() {
+    const pattern = buildUrlRegex(config);
+    previewPattern.textContent = pattern;
+
+    // RE2 警告の表示/非表示
+    const showWarning = hasLookahead(pattern);
+    re2Warning.style.display = showWarning ? 'flex' : 'none';
+  }
+
+  function updateConfig() {
+    // Base URL
+    config.baseUrl.domain = domainInput.value;
+
+    // Path
+    config.path.condition = pathCondition.value as MatchCondition;
+    config.path.value = pathValue.value;
+
+    // Fragment
+    config.fragment.condition = fragmentCondition.value as MatchCondition;
+    config.fragment.value = fragmentValue.value;
+
+    updatePreview();
+  }
+
+  function toggleInputState(condition: HTMLSelectElement, input: HTMLInputElement) {
+    const needsValue = !['any', 'none'].includes(condition.value);
+    input.disabled = !needsValue;
+    if (!needsValue) {
+      input.value = '';
+    }
+  }
+
+  // Match type toggle
+  matchTypeButtons.forEach((btn) => {
+    btn.addEventListener('click', () => {
+      matchTypeButtons.forEach((b) => b.classList.remove('active'));
+      btn.classList.add('active');
+      config.baseUrl.matchType = btn.getAttribute('data-type') as 'startsWith' | 'exact';
+      updatePreview();
+    });
+  });
+
+  // Domain input
+  domainInput.addEventListener('input', updateConfig);
+
+  // Path condition
+  pathCondition.addEventListener('change', () => {
+    toggleInputState(pathCondition, pathValue);
+    updateConfig();
+  });
+  pathValue.addEventListener('input', updateConfig);
+
+  // Fragment condition
+  fragmentCondition.addEventListener('change', () => {
+    toggleInputState(fragmentCondition, fragmentValue);
+    updateConfig();
+  });
+  fragmentValue.addEventListener('input', updateConfig);
+
+  // Query params
+  queryParamBuilder.addEventListener('querychange', ((e: CustomEvent<QueryConfig>) => {
+    config.query = e.detail;
+    updatePreview();
+  }) as EventListener);
+
+  // Copy button
+  copyButton.addEventListener('click', async () => {
+    const pattern = previewPattern.textContent ?? '';
+    try {
+      await navigator.clipboard.writeText(pattern);
+      copyButton.classList.add('copied');
+      setTimeout(() => copyButton.classList.remove('copied'), 1500);
+    } catch (err) {
+      console.error('Failed to copy:', err);
+    }
+  });
+
+  // Apply button - dispatches event for Validator to handle
+  applyButton.addEventListener('click', () => {
+    const pattern = previewPattern.textContent ?? '';
+    const event = new CustomEvent('applypattern', { detail: pattern, bubbles: true });
+    container.dispatchEvent(event);
+  });
+
+  // Initial state
+  toggleInputState(pathCondition, pathValue);
+  toggleInputState(fragmentCondition, fragmentValue);
+  updatePreview();
+</script>
+
+<style>
+  .url-regex-builder {
+    display: flex;
+    flex-direction: column;
+    gap: 1.25rem;
+    padding: 1.25rem;
+    background: #ffffff;
+    border: 1px solid #e5e7eb;
+    border-radius: 0.75rem;
+    min-width: 0;
+    overflow: hidden;
+  }
+
+  .builder-section {
+    display: flex;
+    flex-direction: column;
+    gap: 0.5rem;
+    min-width: 0;
+    overflow: hidden;
+  }
+
+  .section-title {
+    font-size: 0.875rem;
+    font-weight: 600;
+    color: #374151;
+    margin: 0;
+  }
+
+  .base-url-row {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    flex-wrap: wrap;
+  }
+
+  .protocol-prefix {
+    font-size: 0.875rem;
+    font-weight: 500;
+    color: #6b7280;
+    font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  }
+
+  .domain-input {
+    flex: 1;
+    min-width: 150px;
+    padding: 0.5rem 0.75rem;
+    font-size: 0.875rem;
+    font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    color: #1f2937;
+    background: #f9fafb;
+    border: 1px solid #d1d5db;
+    border-radius: 0.375rem;
+    transition: border-color 0.2s, box-shadow 0.2s;
+  }
+
+  .domain-input:focus {
+    outline: none;
+    border-color: #3b82f6;
+    box-shadow: 0 0 0 3px rgba(59, 130, 246, 0.1);
+  }
+
+  .match-type-toggle {
+    display: flex;
+    gap: 0.25rem;
+    background: #f3f4f6;
+    padding: 0.125rem;
+    border-radius: 0.375rem;
+  }
+
+  .match-type-button {
+    padding: 0.375rem 0.75rem;
+    font-size: 0.75rem;
+    font-weight: 500;
+    color: #6b7280;
+    background: transparent;
+    border: none;
+    border-radius: 0.25rem;
+    cursor: pointer;
+    transition: all 0.2s;
+  }
+
+  .match-type-button:hover {
+    color: #374151;
+  }
+
+  .match-type-button.active {
+    color: #1f2937;
+    background: #ffffff;
+    box-shadow: 0 1px 2px rgba(0, 0, 0, 0.05);
+  }
+
+  .condition-row {
+    display: flex;
+    align-items: flex-end;
+    gap: 0.5rem;
+  }
+
+  .condition-input {
+    flex: 1;
+    padding: 0.5rem 0.75rem;
+    font-size: 0.875rem;
+    font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    color: #1f2937;
+    background: #f9fafb;
+    border: 1px solid #d1d5db;
+    border-radius: 0.375rem;
+    transition: all 0.2s;
+  }
+
+  .condition-input:focus {
+    outline: none;
+    border-color: #3b82f6;
+    box-shadow: 0 0 0 3px rgba(59, 130, 246, 0.1);
+  }
+
+  .condition-input:disabled {
+    background: #f3f4f6;
+    color: #9ca3af;
+    cursor: not-allowed;
+  }
+
+  .preview-section {
+    background: #f8fafc;
+    margin: 0 -1.25rem -1.25rem;
+    padding: 1.25rem;
+    border-top: 1px solid #e5e7eb;
+    border-radius: 0 0 0.75rem 0.75rem;
+  }
+
+  .re2-warning {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    padding: 0.75rem 1rem;
+    margin-bottom: 0.75rem;
+    font-size: 0.8rem;
+    color: #92400e;
+    background: #fef3c7;
+    border: 1px solid #fcd34d;
+    border-radius: 0.375rem;
+  }
+
+  .re2-warning svg {
+    flex-shrink: 0;
+    color: #f59e0b;
+  }
+
+  .preview-container {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    margin-bottom: 1rem;
+  }
+
+  .preview-pattern {
+    flex: 1;
+    padding: 0.75rem 1rem;
+    font-size: 0.875rem;
+    font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    color: #1f2937;
+    background: #ffffff;
+    border: 1px solid #d1d5db;
+    border-radius: 0.375rem;
+    overflow-x: auto;
+    white-space: nowrap;
+  }
+
+  .copy-button {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 36px;
+    height: 36px;
+    padding: 0;
+    color: #6b7280;
+    background: #ffffff;
+    border: 1px solid #d1d5db;
+    border-radius: 0.375rem;
+    cursor: pointer;
+    transition: all 0.2s;
+  }
+
+  .copy-button:hover {
+    color: #3b82f6;
+    border-color: #3b82f6;
+  }
+
+  .copy-button.copied {
+    color: #10b981;
+    border-color: #10b981;
+  }
+
+  .apply-button {
+    width: 100%;
+    padding: 0.75rem 1.5rem;
+    font-size: 0.875rem;
+    font-weight: 600;
+    color: #ffffff;
+    background: #3b82f6;
+    border: none;
+    border-radius: 0.5rem;
+    cursor: pointer;
+    transition: background-color 0.2s;
+  }
+
+  .apply-button:hover {
+    background: #2563eb;
+  }
+
+  .apply-button:focus {
+    outline: none;
+    box-shadow: 0 0 0 3px rgba(59, 130, 246, 0.3);
+  }
+
+  @media (max-width: 640px) {
+    .url-regex-builder {
+      padding: 1rem;
+      gap: 1rem;
+    }
+
+    .base-url-row {
+      flex-direction: column;
+      align-items: stretch;
+    }
+
+    .protocol-prefix {
+      font-size: 0.75rem;
+    }
+
+    .domain-input {
+      min-width: 100%;
+    }
+
+    .match-type-toggle {
+      width: 100%;
+    }
+
+    .match-type-button {
+      flex: 1;
+      text-align: center;
+    }
+
+    .condition-row {
+      flex-direction: column;
+      align-items: stretch;
+    }
+
+    .preview-section {
+      margin: 0 -1rem -1rem;
+      padding: 1rem;
+    }
+
+    .preview-pattern {
+      font-size: 0.75rem;
+      padding: 0.5rem 0.75rem;
+    }
+  }
+</style>
