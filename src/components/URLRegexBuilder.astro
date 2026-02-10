@@ -38,6 +38,7 @@ const fragmentConditionOptions = [
         <button type="button" class="match-type-button" data-type="exact">完全一致</button>
       </div>
     </div>
+    <div class="domain-error" id="domain-error"></div>
   </div>
 
   <div class="builder-section" id="path-section">
@@ -104,6 +105,7 @@ const fragmentConditionOptions = [
 <script>
   import { buildUrlRegexRules, getDefaultConfig } from '@/lib/url-regex-builder';
   import type { URLRegexConfig, MatchCondition, QueryConfig, RegexRule, URLRegexResult } from '@/lib/types';
+  import { parse as parseTldts } from 'tldts';
 
   const container = document.getElementById('url-regex-builder') as HTMLDivElement;
   const domainInput = document.getElementById('domain-input') as HTMLInputElement;
@@ -120,8 +122,38 @@ const fragmentConditionOptions = [
   const fragmentSection = document.getElementById('fragment-section') as HTMLDivElement;
   const querySection = document.getElementById('query-section') as HTMLDivElement;
 
+  const domainError = document.getElementById('domain-error') as HTMLDivElement;
+
   let config: URLRegexConfig = getDefaultConfig();
   let currentResult: URLRegexResult = { rules: [] };
+
+  function validateHostname(value: string): string | null {
+    if (value === '') return null;
+
+    if (/\s/.test(value)) {
+      return 'ホスト名にスペースは使用できません';
+    }
+
+    const result = parseTldts(value, { extractHostname: false, validateHostname: true, detectIp: true });
+
+    if (result.isIp) {
+      return 'IPアドレスには対応していません。ホスト名を入力してください';
+    }
+
+    if (result.hostname === null) {
+      return '無効なホスト名です';
+    }
+
+    if (result.domain === null) {
+      return '有効なTLDを含むホスト名を入力してください（例: example.com）';
+    }
+
+    if (!result.isIcann && !result.isPrivate) {
+      return `存在しないTLDです: .${result.publicSuffix}`;
+    }
+
+    return null;
+  }
 
   function renderRules(result: URLRegexResult) {
     rulesList.innerHTML = '';
@@ -170,6 +202,15 @@ const fragmentConditionOptions = [
   function updateConfig() {
     // Base URL
     config.baseUrl.domain = domainInput.value;
+
+    const error = validateHostname(domainInput.value);
+    if (error) {
+      domainInput.classList.add('has-error');
+      domainError.textContent = error;
+    } else {
+      domainInput.classList.remove('has-error');
+      domainError.textContent = '';
+    }
 
     // Path
     config.path.condition = pathCondition.value as MatchCondition;
@@ -326,6 +367,21 @@ const fragmentConditionOptions = [
     outline: none;
     border-color: #3b82f6;
     box-shadow: 0 0 0 3px rgba(59, 130, 246, 0.1);
+  }
+
+  .domain-input.has-error {
+    border-color: #f59e0b;
+    background: #fffbeb;
+  }
+
+  .domain-input.has-error:focus {
+    border-color: #f59e0b;
+    box-shadow: 0 0 0 3px rgba(245, 158, 11, 0.1);
+  }
+
+  .domain-error {
+    font-size: 0.6875rem;
+    color: #d97706;
   }
 
   .match-type-toggle {
