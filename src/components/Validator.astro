@@ -59,7 +59,7 @@ import URLRegexBuilder from './URLRegexBuilder.astro';
   import { createHighlightSegments, renderHighlightHTML, renderErrorMessages } from '@/lib/syntax-highlighter';
   import { validateInputs, parseUrls, countValidUrls } from '@/lib/validator';
   import { renderResults, updateSummary, type FilterType } from '@/lib/result-renderer';
-  import type { ValidationResult, PatternAnalysisResult } from '@/lib/types';
+  import type { ValidationResult, PatternAnalysisResult, URLRegexResult } from '@/lib/types';
 
   const analyzer = new PatternAnalyzer();
   const engine = new RE2Engine();
@@ -88,7 +88,7 @@ import URLRegexBuilder from './URLRegexBuilder.astro';
   let currentFilter: FilterType = 'all';
   let currentResults: ValidationResult | null = null;
   let debounceTimer: ReturnType<typeof setTimeout> | null = null;
-  let currentBuilderPattern: string = '^https://';
+  let currentBuilderRules: URLRegexResult = { rules: [] };
 
   // Mode switching
   function setMode(mode: 'builder' | 'manual') {
@@ -101,19 +101,18 @@ import URLRegexBuilder from './URLRegexBuilder.astro';
     builderMode.hidden = mode !== 'builder';
     manualMode.hidden = mode !== 'manual';
 
-    // When switching to manual, copy builder pattern if there is one
-    if (mode === 'manual' && currentBuilderPattern) {
-      regexInput.value = currentBuilderPattern;
-      analyzePattern(currentBuilderPattern);
+    // When switching to manual, copy first include pattern if available
+    if (mode === 'manual' && currentBuilderRules.rules.length > 0) {
+      const firstInclude = currentBuilderRules.rules.find((r) => r.mode === 'include');
+      if (firstInclude) {
+        regexInput.value = firstInclude.pattern;
+        analyzePattern(firstInclude.pattern);
+      }
     }
   }
 
-  // Get current pattern based on mode
+  // Get current pattern for manual mode
   function getCurrentPattern(): string {
-    if (currentMode === 'builder') {
-      const previewPattern = document.getElementById('preview-pattern');
-      return previewPattern?.textContent ?? '^https://';
-    }
     return regexInput.value;
   }
 
@@ -175,16 +174,7 @@ import URLRegexBuilder from './URLRegexBuilder.astro';
   async function validate() {
     hideError();
 
-    const pattern = getCurrentPattern();
     const urls = urlTextarea.value;
-
-    // Input validation
-    const inputValidation = validateInputs(pattern, urls);
-    if (!inputValidation.isValid) {
-      const error = inputValidation.errors[0];
-      showError('入力エラー', error.message);
-      return;
-    }
 
     // Show loading state
     const buttonText = validateButton.querySelector('.button-text') as HTMLElement;
@@ -197,9 +187,36 @@ import URLRegexBuilder from './URLRegexBuilder.astro';
       // Small delay for UI feedback
       await new Promise(resolve => setTimeout(resolve, 50));
 
-      // Execute validation
-      const urlList = parseUrls(urls);
-      const result = engine.validate(pattern, urlList);
+      let result: ValidationResult;
+
+      if (currentMode === 'builder') {
+        // Builder mode: use Include/Exclude rules
+        if (currentBuilderRules.rules.length === 0) {
+          showError('入力エラー', '条件を設定してください');
+          return;
+        }
+
+        const urlList = parseUrls(urls);
+        if (urlList.length === 0) {
+          showError('入力エラー', '検証する URL を入力してください');
+          return;
+        }
+
+        result = engine.validateWithRules(currentBuilderRules, urlList);
+      } else {
+        // Manual mode: use single pattern
+        const pattern = getCurrentPattern();
+
+        const inputValidation = validateInputs(pattern, urls);
+        if (!inputValidation.isValid) {
+          const error = inputValidation.errors[0];
+          showError('入力エラー', error.message);
+          return;
+        }
+
+        const urlList = parseUrls(urls);
+        result = engine.validate(pattern, urlList);
+      }
 
       if (!result.success && result.error) {
         showError(
@@ -259,9 +276,9 @@ import URLRegexBuilder from './URLRegexBuilder.astro';
     });
   });
 
-  // Apply pattern from builder
-  urlRegexBuilder.addEventListener('applypattern', ((e: CustomEvent<string>) => {
-    currentBuilderPattern = e.detail;
+  // Apply rules from builder
+  urlRegexBuilder.addEventListener('applyrules', ((e: CustomEvent<URLRegexResult>) => {
+    currentBuilderRules = e.detail;
     // Auto-run validation
     validate();
   }) as EventListener);
@@ -312,7 +329,6 @@ import URLRegexBuilder from './URLRegexBuilder.astro';
   .validator-results {
     min-height: 400px;
     min-width: 0;
-    overflow: hidden;
   }
 
   .input-mode-tabs {

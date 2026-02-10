@@ -4,9 +4,12 @@ import type {
   PathConfig,
   FragmentConfig,
   QueryConfig,
+  QueryParamConfig,
   QueryValueConfig,
   ValueConditionGroup,
   MatchCondition,
+  RegexRule,
+  URLRegexResult,
 } from './types';
 
 /**
@@ -35,10 +38,10 @@ export function buildBaseUrlPattern(config: BaseUrlConfig): string {
 }
 
 /**
- * パスパターンを生成
+ * パスパターンを生成（Include 用、notContains 以外）
  */
 export function buildPathPattern(config: PathConfig): string {
-  if (config.condition === 'any') {
+  if (config.condition === 'any' || config.condition === 'notContains') {
     return '(?:/[^?#]*)?';
   }
 
@@ -58,20 +61,29 @@ export function buildPathPattern(config: PathConfig): string {
       return `[^?#]*${escapedValue}`;
     case 'contains':
       return `[^?#]*${escapedValue}[^?#]*`;
-    case 'notContains':
-      return `(?!/[^?#]*${escapedValue})[^?#]*`;
     default:
       return '(?:/[^?#]*)?';
   }
 }
 
 /**
- * フラグメントパターンを生成
+ * パス Exclude パターンを生成（notContains 用）
+ */
+function buildPathExcludePattern(baseUrl: string, value: string): string {
+  const escapedValue = escapeRegex(value);
+  // パスに特定の値を含む URL にマッチ
+  return `${baseUrl}[^?#]*${escapedValue}[^?#]*`;
+}
+
+/**
+ * フラグメントパターンを生成（Include 用、none/notContains 以外）
  */
 export function buildFragmentPattern(config: FragmentConfig): string {
   switch (config.condition) {
     case 'none':
-      return '(?!#)';
+    case 'notContains':
+      // Include パターンでは任意のフラグメントを許可（Exclude で制御）
+      return '(?:#[^?]*)?';
     case 'any':
       return '(?:#[^?]*)?';
     case 'exact':
@@ -86,9 +98,6 @@ export function buildFragmentPattern(config: FragmentConfig): string {
     case 'contains':
       if (!config.value) return '(?:#[^?]*)?';
       return `#[^?]*${escapeRegex(config.value)}[^?]*`;
-    case 'notContains':
-      if (!config.value) return '(?:#[^?]*)?';
-      return `(?!#[^?]*${escapeRegex(config.value)})(?:#[^?]*)?`;
     default:
       return '(?:#[^?]*)?';
   }
@@ -133,207 +142,290 @@ function buildGroupOrPattern(conditions: QueryValueConfig[]): string {
 }
 
 /**
- * グループ用の先読みパターンを生成（グループ内は OR、グループ間は AND）
+ * キーパターンを生成
  */
-function buildGroupLookahead(conditions: QueryValueConfig[]): string {
-  const validConditions = conditions.filter((v) => v.value !== '' || v.condition === 'any');
-  if (validConditions.length === 0) {
-    return '';
-  }
-
-  // グループ内の各条件を OR で結合した先読みパターン
-  const orPatterns = validConditions.map((v) => {
-    const escapedValue = escapeRegex(v.value);
-    switch (v.condition) {
-      case 'any':
-        return '[^&#]*'; // any は常にマッチ
-      case 'exact':
-        return `${escapedValue}(?:[&#]|$)`;
-      case 'prefix':
-        return `${escapedValue}[^&#]*`;
-      case 'suffix':
-        return `[^&#]*${escapedValue}(?:[&#]|$)`;
-      case 'contains':
-        return `[^&#]*${escapedValue}[^&#]*`;
-      default:
-        return '[^&#]*';
-    }
-  });
-
-  if (orPatterns.length === 1) {
-    return `(?=${orPatterns[0]})`;
-  }
-  return `(?=(?:${orPatterns.join('|')}))`;
-}
-
-/**
- * AND チェーンのパターンを生成（複数グループを先読みで結合）
- */
-function buildAndChain(groups: QueryValueConfig[][]): string {
-  if (groups.length === 0) {
-    return '[^&#]*';
-  }
-
-  if (groups.length === 1) {
-    return buildGroupOrPattern(groups[0]);
-  }
-
-  const lookaheads = groups
-    .map((group) => buildGroupLookahead(group))
-    .filter((p) => p !== '')
-    .join('');
-
-  return `${lookaheads}[^&#]*`;
-}
-
-/**
- * 単一のクエリパラメータパターンを生成
- */
-function buildSingleQueryParamPattern(
-  key: string,
-  keyCondition: MatchCondition,
-  value: string,
-  valueCondition: MatchCondition,
-  valueGroups?: ValueConditionGroup[]
-): string {
-  // キーパターン
-  let keyPattern: string;
+function buildKeyPattern(key: string, keyCondition: MatchCondition): string {
   const escapedKey = escapeRegex(key);
 
   switch (keyCondition) {
     case 'exact':
-      keyPattern = escapedKey;
-      break;
+      return escapedKey;
     case 'prefix':
-      keyPattern = `${escapedKey}[^=&]*`;
-      break;
+      return `${escapedKey}[^=&]*`;
     case 'suffix':
-      keyPattern = `[^=&]*${escapedKey}`;
-      break;
+      return `[^=&]*${escapedKey}`;
     case 'contains':
-      keyPattern = `[^=&]*${escapedKey}[^=&]*`;
-      break;
+      return `[^=&]*${escapedKey}[^=&]*`;
     default:
-      keyPattern = escapedKey;
+      return escapedKey;
   }
+}
 
-  // 値パターン
-  let valuePattern: string;
+/**
+ * 単一のクエリパラメータパターンを生成（OR グループのみ、先読みなし）
+ */
+function buildSingleQueryParamPattern(param: QueryParamConfig): string {
+  const keyPattern = buildKeyPattern(param.key, param.keyCondition);
 
-  // メイン条件をグループとして扱う
-  const mainGroup: QueryValueConfig[] = [{ value, condition: valueCondition }];
+  // メイン条件
+  const mainCondition: QueryValueConfig = { value: param.value, condition: param.valueCondition };
 
-  if (!valueGroups || valueGroups.length === 0) {
-    // 追加グループがない場合はシンプルにメイン値のパターン
-    valuePattern = buildValuePattern(value, valueCondition);
-  } else {
-    // グループを AND/OR ロジックで処理
-    // 連続する AND グループはチェーンとしてまとめ、OR で分岐
-    let currentAndChain: QueryValueConfig[][] = [mainGroup];
-    const orAlternatives: string[] = [];
+  // すべての条件を OR で結合（AND グループは別の Include ルールに分離）
+  const allOrConditions: QueryValueConfig[] = [mainCondition];
 
-    for (const group of valueGroups) {
-      if (group.logic === 'AND') {
-        // AND: 現在のチェーンに追加
-        currentAndChain.push(group.conditions);
-      } else {
-        // OR: 現在の AND チェーンを確定し、新しいチェーンを開始
-        if (currentAndChain.length > 0) {
-          orAlternatives.push(buildAndChain(currentAndChain));
-        }
-        currentAndChain = [group.conditions];
+  if (param.valueGroups) {
+    for (const group of param.valueGroups) {
+      if (group.logic === 'OR') {
+        allOrConditions.push(...group.conditions);
       }
-    }
-
-    // 最後の AND チェーンを追加
-    if (currentAndChain.length > 0) {
-      orAlternatives.push(buildAndChain(currentAndChain));
-    }
-
-    if (orAlternatives.length === 1) {
-      valuePattern = orAlternatives[0];
-    } else {
-      valuePattern = `(?:${orAlternatives.join('|')})`;
+      // AND グループは buildQueryRules で別ルールとして処理
     }
   }
 
+  const valuePattern = buildGroupOrPattern(allOrConditions);
   return `[?&]${keyPattern}=${valuePattern}`;
 }
 
 /**
- * クエリパラメータパターンを生成
+ * AND グループ用のパターンを生成
  */
-export function buildQueryPattern(config: QueryConfig): string {
-  if (config.params.length === 0) {
-    return '(?:\\?[^#]*)?';
-  }
+function buildAndGroupPatterns(param: QueryParamConfig): RegexRule[] {
+  const rules: RegexRule[] = [];
 
-  const paramPatterns = config.params.map((param) => {
-    const basePattern = buildSingleQueryParamPattern(
-      param.key,
-      param.keyCondition,
-      param.value,
-      param.valueCondition,
-      param.valueGroups
-    );
+  if (!param.valueGroups) return rules;
 
-    if (param.negate) {
-      // 否定: このパラメータが存在しないことを確認（負の先読み）
-      return { pattern: `(?!.*${basePattern})`, negate: true };
+  const keyPattern = buildKeyPattern(param.key, param.keyCondition);
+
+  for (const group of param.valueGroups) {
+    if (group.logic === 'AND') {
+      const valuePattern = buildGroupOrPattern(group.conditions);
+      rules.push({
+        pattern: `[?&]${keyPattern}=${valuePattern}`,
+        mode: 'include',
+        description: `${param.key} の値が追加条件にマッチ`,
+      });
     }
-    return { pattern: basePattern, negate: false };
-  });
-
-  if (config.logic === 'AND') {
-    // AND: 先読みアサーションを使用（RE2 非対応だが、ユーザーに警告を表示）
-    // 肯定条件: パラメータが存在する
-    // 否定条件: パラメータが存在しない
-    const lookaheads = paramPatterns.map((p) => {
-      if (p.negate) {
-        return p.pattern; // 否定は既に先読みパターン
-      }
-      return `(?=.*${p.pattern})`;
-    }).join('');
-    return `${lookaheads}\\?[^#]*`;
   }
 
-  // OR: いずれかのパラメータ条件が満たされればマッチ
-  // 否定条件の場合は負の先読みを使用
-  const orPatterns = paramPatterns.map((p) => p.pattern);
-  return `(?:${orPatterns.join('|')})`;
+  return rules;
 }
 
 /**
- * 完全な URL 正規表現を生成
+ * 否定パラメータ用の結合パターンを生成
+ * メイン条件 + OR グループ + AND グループを結合して単一のパターンを生成
+ */
+function buildCombinedNegatePattern(param: QueryParamConfig): string {
+  const keyPattern = buildKeyPattern(param.key, param.keyCondition);
+
+  // メイン条件
+  const mainCondition: QueryValueConfig = { value: param.value, condition: param.valueCondition };
+
+  // OR グループの条件をメイン条件に統合（buildSingleQueryParamPattern と同じ処理）
+  const allOrConditions: QueryValueConfig[] = [mainCondition];
+  const andGroupConditions: QueryValueConfig[] = [];
+
+  if (param.valueGroups) {
+    for (const group of param.valueGroups) {
+      if (group.logic === 'OR') {
+        allOrConditions.push(...group.conditions);
+      } else if (group.logic === 'AND') {
+        andGroupConditions.push(...group.conditions);
+      }
+    }
+  }
+
+  // OR 統合後の値パターン
+  const baseValuePattern = buildGroupOrPattern(allOrConditions);
+
+  // AND グループがない場合は OR 統合パターンのみ
+  if (andGroupConditions.length === 0) {
+    return `[?&]${keyPattern}=${baseValuePattern}`;
+  }
+
+  // AND 条件を結合したパターンを生成
+  // 例: prefix "video-" + suffix "056|070|111" → "video-[^&#]*(?:056|070|111)"
+  const andPattern = buildGroupOrPattern(andGroupConditions);
+
+  // メイン条件の種類に応じて結合方法を変える
+  let combinedValuePattern: string;
+
+  if (param.valueCondition === 'prefix') {
+    // prefix + AND条件: "video-[^&#]*(?:056|070|111)"
+    const escapedValue = escapeRegex(param.value);
+    combinedValuePattern = `${escapedValue}[^&#]*${andPattern}`;
+  } else if (param.valueCondition === 'any') {
+    // any + AND条件: AND条件のみ
+    combinedValuePattern = andPattern;
+  } else {
+    // その他の場合: OR統合パターンの後に AND パターンを追加
+    combinedValuePattern = `${baseValuePattern}[^&#]*${andPattern}`;
+  }
+
+  return `[?&]${keyPattern}=${combinedValuePattern}`;
+}
+
+/**
+ * クエリパラメータのルールを生成
+ */
+function buildQueryRules(config: QueryConfig, basePattern: string): RegexRule[] {
+  const rules: RegexRule[] = [];
+
+  if (config.params.length === 0) {
+    return rules;
+  }
+
+  const positiveParams = config.params.filter((p) => !p.negate);
+  const negativeParams = config.params.filter((p) => p.negate);
+
+  // 肯定パラメータの処理
+  if (positiveParams.length > 0) {
+    if (config.logic === 'AND') {
+      // AND: 各パラメータを個別の Include ルールとして追加
+      for (const param of positiveParams) {
+        const paramPattern = buildSingleQueryParamPattern(param);
+        rules.push({
+          pattern: `${basePattern}[^?#]*${paramPattern}`,
+          mode: 'include',
+          description: `${param.key}=${param.value || '(任意)'} を含む`,
+        });
+
+        // AND グループの追加ルール
+        const andGroupRules = buildAndGroupPatterns(param);
+        for (const rule of andGroupRules) {
+          rules.push({
+            pattern: `${basePattern}[^?#]*${rule.pattern}`,
+            mode: 'include',
+            description: rule.description,
+          });
+        }
+      }
+    } else {
+      // OR: 全パラメータを1つの Include ルールにまとめる
+      const paramPatterns = positiveParams.map((p) => buildSingleQueryParamPattern(p));
+      const combinedPattern = paramPatterns.length === 1
+        ? paramPatterns[0]
+        : `(?:${paramPatterns.join('|')})`;
+      rules.push({
+        pattern: `${basePattern}[^?#]*${combinedPattern}`,
+        mode: 'include',
+        description: `クエリパラメータのいずれかを含む`,
+      });
+    }
+  }
+
+  // 否定パラメータの処理（Exclude ルール）
+  for (const param of negativeParams) {
+    // AND グループがある場合は結合パターンを使用
+    const paramPattern = buildCombinedNegatePattern(param);
+    const hasAndGroups = param.valueGroups?.some((g) => g.logic === 'AND') ?? false;
+    const description = hasAndGroups
+      ? `${param.key} が条件にマッチしない`
+      : `${param.key}=${param.value || '(任意)'} を含まない`;
+    rules.push({
+      pattern: `${basePattern}[^?#]*${paramPattern}`,
+      mode: 'exclude',
+      description,
+    });
+  }
+
+  return rules;
+}
+
+/**
+ * 完全な URL 正規表現ルールを生成
+ */
+export function buildUrlRegexRules(config: URLRegexConfig): URLRegexResult {
+  const rules: RegexRule[] = [];
+
+  // ベース URL が完全一致の場合
+  if (config.baseUrl.matchType === 'exact') {
+    rules.push({
+      pattern: buildBaseUrlPattern(config.baseUrl),
+      mode: 'include',
+      description: `https://${config.baseUrl.domain || '(任意)'} に完全一致`,
+    });
+    return { rules };
+  }
+
+  // ベースパターン（ドメインまで）
+  const baseUrlPattern = buildBaseUrlPattern(config.baseUrl);
+
+  // メインの Include パターンを構築
+  const pathPattern = buildPathPattern(config.path);
+  const fragmentPattern = buildFragmentPattern(config.fragment);
+
+  // クエリパラメータがない場合のメイン Include パターン
+  if (config.query.params.length === 0 || config.query.params.every((p) => p.negate)) {
+    const mainPattern = `${baseUrlPattern}${pathPattern}(?:\\?[^#]*)?${fragmentPattern}$`;
+    rules.push({
+      pattern: mainPattern,
+      mode: 'include',
+      description: 'ベース URL パターン',
+    });
+  }
+
+  // クエリパラメータのルール
+  const queryBasePattern = `${baseUrlPattern}${pathPattern}`;
+  const queryRules = buildQueryRules(config.query, queryBasePattern);
+
+  // クエリルールがある場合、フラグメントパターンを追加
+  for (const rule of queryRules) {
+    if (rule.mode === 'include') {
+      rule.pattern = `${rule.pattern}[^#]*${fragmentPattern}$`;
+    } else {
+      rule.pattern = `${rule.pattern}`;
+    }
+    rules.push(rule);
+  }
+
+  // パス notContains → Exclude ルール
+  if (config.path.condition === 'notContains' && config.path.value) {
+    rules.push({
+      pattern: buildPathExcludePattern(baseUrlPattern, config.path.value),
+      mode: 'exclude',
+      description: `パスに「${config.path.value}」を含まない`,
+    });
+  }
+
+  // フラグメント none → Exclude ルール
+  if (config.fragment.condition === 'none') {
+    rules.push({
+      pattern: `${baseUrlPattern}[^#]*#`,
+      mode: 'exclude',
+      description: 'フラグメントなし',
+    });
+  }
+
+  // フラグメント notContains → Exclude ルール
+  if (config.fragment.condition === 'notContains' && config.fragment.value) {
+    rules.push({
+      pattern: `${baseUrlPattern}[^#]*#[^?]*${escapeRegex(config.fragment.value)}`,
+      mode: 'exclude',
+      description: `フラグメントに「${config.fragment.value}」を含まない`,
+    });
+  }
+
+  return { rules };
+}
+
+/**
+ * 後方互換性のため、単一パターン文字列を生成（Include ルールのみ結合）
+ * @deprecated buildUrlRegexRules を使用してください
  */
 export function buildUrlRegex(config: URLRegexConfig): string {
-  const parts: string[] = [];
+  const result = buildUrlRegexRules(config);
+  const includeRules = result.rules.filter((r) => r.mode === 'include');
 
-  // ベース URL（必須）
-  parts.push(buildBaseUrlPattern(config.baseUrl));
-
-  // パス（ベース URL が完全一致でない場合のみ）
-  if (config.baseUrl.matchType !== 'exact') {
-    parts.push(buildPathPattern(config.path));
-
-    // クエリパラメータ
-    if (config.query.params.length > 0) {
-      parts.push(buildQueryPattern(config.query));
-    } else {
-      parts.push('(?:\\?[^#]*)?');
-    }
-
-    // フラグメント
-    parts.push(buildFragmentPattern(config.fragment));
+  if (includeRules.length === 0) {
+    return '^https://';
   }
 
-  // 末尾に $ を追加（完全一致の場合は既に含まれている）
-  let pattern = parts.join('');
-  if (config.baseUrl.matchType !== 'exact' && !pattern.endsWith('$')) {
-    pattern += '$';
+  if (includeRules.length === 1) {
+    return includeRules[0].pattern;
   }
 
-  return pattern;
+  // 複数の Include ルールがある場合、最初のものを返す（後方互換性）
+  return includeRules[0].pattern;
 }
 
 /**

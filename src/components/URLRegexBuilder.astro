@@ -81,33 +81,29 @@ const fragmentConditionOptions = [
   </div>
 
   <div class="builder-section preview-section">
-    <h3 class="section-title">生成された正規表現</h3>
-    <div class="re2-warning" id="re2-warning" style="display: none;">
-      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-        <path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"></path>
-        <line x1="12" y1="9" x2="12" y2="13"></line>
-        <line x1="12" y1="17" x2="12.01" y2="17"></line>
-      </svg>
-      <span>この正規表現は先読み構文を含むため、RE2 では使用できません</span>
+    <h3 class="section-title">生成された正規表現ルール</h3>
+    <p class="rules-description">Include にマッチし、Exclude にマッチしない URL が対象</p>
+    <div class="rules-list" id="rules-list">
+      <!-- Dynamic rules will be added here -->
     </div>
-    <div class="preview-container">
-      <code class="preview-pattern" id="preview-pattern">^https://</code>
-      <button type="button" class="copy-button" id="copy-button" title="コピー">
+    <div class="button-row">
+      <button type="button" class="copy-button" id="copy-button" title="すべてコピー">
         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
           <rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect>
           <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path>
         </svg>
+        コピー
+      </button>
+      <button type="button" class="apply-button" id="apply-button">
+        正規表現を適用
       </button>
     </div>
-    <button type="button" class="apply-button" id="apply-button">
-      正規表現を適用
-    </button>
   </div>
 </div>
 
 <script>
-  import { buildUrlRegex, getDefaultConfig } from '@/lib/url-regex-builder';
-  import type { URLRegexConfig, MatchCondition, QueryConfig } from '@/lib/types';
+  import { buildUrlRegexRules, getDefaultConfig } from '@/lib/url-regex-builder';
+  import type { URLRegexConfig, MatchCondition, QueryConfig, RegexRule, URLRegexResult } from '@/lib/types';
 
   const container = document.getElementById('url-regex-builder') as HTMLDivElement;
   const domainInput = document.getElementById('domain-input') as HTMLInputElement;
@@ -116,26 +112,56 @@ const fragmentConditionOptions = [
   const pathValue = document.getElementById('path-value') as HTMLInputElement;
   const fragmentCondition = document.getElementById('fragment-condition') as HTMLSelectElement;
   const fragmentValue = document.getElementById('fragment-value') as HTMLInputElement;
-  const previewPattern = document.getElementById('preview-pattern') as HTMLElement;
+  const rulesList = document.getElementById('rules-list') as HTMLDivElement;
   const copyButton = document.getElementById('copy-button') as HTMLButtonElement;
   const applyButton = document.getElementById('apply-button') as HTMLButtonElement;
   const queryParamBuilder = document.getElementById('query-param-builder') as HTMLDivElement;
-  const re2Warning = document.getElementById('re2-warning') as HTMLDivElement;
 
   let config: URLRegexConfig = getDefaultConfig();
+  let currentResult: URLRegexResult = { rules: [] };
 
-  // 先読み構文を検出（RE2 非対応）
-  function hasLookahead(pattern: string): boolean {
-    return /\(\?[=!]/.test(pattern);
+  function renderRules(result: URLRegexResult) {
+    rulesList.innerHTML = '';
+
+    if (result.rules.length === 0) {
+      const emptyEl = document.createElement('div');
+      emptyEl.className = 'rule-item empty';
+      emptyEl.textContent = '条件を設定してください';
+      rulesList.appendChild(emptyEl);
+      return;
+    }
+
+    for (const rule of result.rules) {
+      const ruleEl = document.createElement('div');
+      ruleEl.className = `rule-item ${rule.mode}`;
+
+      const headerEl = document.createElement('div');
+      headerEl.className = 'rule-header';
+
+      const badgeEl = document.createElement('span');
+      badgeEl.className = `rule-badge ${rule.mode}`;
+      badgeEl.textContent = rule.mode === 'include' ? 'Include' : 'Exclude';
+
+      const descEl = document.createElement('span');
+      descEl.className = 'rule-description';
+      descEl.textContent = rule.description;
+
+      headerEl.appendChild(badgeEl);
+      headerEl.appendChild(descEl);
+
+      const patternEl = document.createElement('code');
+      patternEl.className = 'rule-pattern';
+      patternEl.textContent = rule.pattern;
+
+      ruleEl.appendChild(headerEl);
+      ruleEl.appendChild(patternEl);
+      rulesList.appendChild(ruleEl);
+    }
   }
 
   function updatePreview() {
-    const pattern = buildUrlRegex(config);
-    previewPattern.textContent = pattern;
-
-    // RE2 警告の表示/非表示
-    const showWarning = hasLookahead(pattern);
-    re2Warning.style.display = showWarning ? 'flex' : 'none';
+    currentResult = buildUrlRegexRules(config);
+    renderRules(currentResult);
   }
 
   function updateConfig() {
@@ -194,11 +220,18 @@ const fragmentConditionOptions = [
     updatePreview();
   }) as EventListener);
 
-  // Copy button
+  // Copy button - copies all rules in a structured format
   copyButton.addEventListener('click', async () => {
-    const pattern = previewPattern.textContent ?? '';
+    const lines: string[] = [];
+    for (const rule of currentResult.rules) {
+      lines.push(`[${rule.mode.toUpperCase()}] ${rule.description}`);
+      lines.push(rule.pattern);
+      lines.push('');
+    }
+    const text = lines.join('\n').trim();
+
     try {
-      await navigator.clipboard.writeText(pattern);
+      await navigator.clipboard.writeText(text);
       copyButton.classList.add('copied');
       setTimeout(() => copyButton.classList.remove('copied'), 1500);
     } catch (err) {
@@ -206,10 +239,9 @@ const fragmentConditionOptions = [
     }
   });
 
-  // Apply button - dispatches event for Validator to handle
+  // Apply button - dispatches event with all rules
   applyButton.addEventListener('click', () => {
-    const pattern = previewPattern.textContent ?? '';
-    const event = new CustomEvent('applypattern', { detail: pattern, bubbles: true });
+    const event = new CustomEvent('applyrules', { detail: currentResult, bubbles: true });
     container.dispatchEvent(event);
   });
 
@@ -219,7 +251,7 @@ const fragmentConditionOptions = [
   updatePreview();
 </script>
 
-<style>
+<style is:global>
   .url-regex-builder {
     display: flex;
     flex-direction: column;
@@ -348,55 +380,103 @@ const fragmentConditionOptions = [
     border-radius: 0 0 0.75rem 0.75rem;
   }
 
-  .re2-warning {
-    display: flex;
-    align-items: center;
-    gap: 0.5rem;
-    padding: 0.75rem 1rem;
-    margin-bottom: 0.75rem;
-    font-size: 0.8rem;
-    color: #92400e;
-    background: #fef3c7;
-    border: 1px solid #fcd34d;
-    border-radius: 0.375rem;
+  .rules-description {
+    font-size: 0.75rem;
+    color: #6b7280;
+    margin: 0 0 0.75rem 0;
   }
 
-  .re2-warning svg {
-    flex-shrink: 0;
-    color: #f59e0b;
-  }
-
-  .preview-container {
+  .rules-list {
     display: flex;
-    align-items: center;
+    flex-direction: column;
     gap: 0.5rem;
     margin-bottom: 1rem;
   }
 
-  .preview-pattern {
-    flex: 1;
-    padding: 0.75rem 1rem;
+  .rule-item {
+    padding: 0.75rem;
+    background: #ffffff;
+    border: 1px solid #e5e7eb;
+    border-radius: 0.375rem;
+  }
+
+  .rule-item.empty {
+    color: #9ca3af;
     font-size: 0.875rem;
+    text-align: center;
+  }
+
+  .rule-item.include {
+    border-left: 3px solid #10b981;
+  }
+
+  .rule-item.exclude {
+    border-left: 3px solid #ef4444;
+  }
+
+  .rule-header {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    margin-bottom: 0.5rem;
+  }
+
+  .rule-badge {
+    flex-shrink: 0;
+    margin-right: 0.5rem;
+    padding: 0.25rem 0.5rem;
+    font-size: 0.625rem;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+    border-radius: 0.25rem;
+    white-space: nowrap;
+  }
+
+  .rule-badge.include {
+    color: #065f46;
+    background: #d1fae5;
+  }
+
+  .rule-badge.exclude {
+    color: #991b1b;
+    background: #fee2e2;
+  }
+
+  .rule-description {
+    font-size: 0.75rem;
+    color: #6b7280;
+  }
+
+  .rule-pattern {
+    display: block;
+    padding: 0.5rem;
+    font-size: 0.75rem;
     font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
     color: #1f2937;
-    background: #ffffff;
-    border: 1px solid #d1d5db;
-    border-radius: 0.375rem;
+    background: #f9fafb;
+    border-radius: 0.25rem;
     overflow-x: auto;
     white-space: nowrap;
   }
 
-  .copy-button {
+  .button-row {
     display: flex;
+    gap: 0.5rem;
+  }
+
+  .copy-button {
+    display: inline-flex;
     align-items: center;
     justify-content: center;
-    width: 36px;
-    height: 36px;
-    padding: 0;
+    gap: 0.375rem;
+    padding: 0.75rem 1rem;
+    font-size: 0.875rem;
+    font-weight: 500;
     color: #6b7280;
     background: #ffffff;
     border: 1px solid #d1d5db;
-    border-radius: 0.375rem;
+    border-radius: 0.5rem;
     cursor: pointer;
     transition: all 0.2s;
   }
@@ -412,7 +492,7 @@ const fragmentConditionOptions = [
   }
 
   .apply-button {
-    width: 100%;
+    flex: 1;
     padding: 0.75rem 1.5rem;
     font-size: 0.875rem;
     font-weight: 600;
@@ -471,9 +551,12 @@ const fragmentConditionOptions = [
       padding: 1rem;
     }
 
-    .preview-pattern {
-      font-size: 0.75rem;
-      padding: 0.5rem 0.75rem;
+    .button-row {
+      flex-direction: column;
+    }
+
+    .copy-button {
+      width: 100%;
     }
   }
 </style>

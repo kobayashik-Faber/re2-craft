@@ -146,3 +146,15 @@ export interface URLRegexConfig {
   fragment: FragmentConfig;
   query: QueryConfig;
 }
+
+// 正規表現ルール（Include/Exclude モード付き）
+export interface RegexRule {
+  pattern: string;
+  mode: 'include' | 'exclude';
+  description: string;
+}
+
+// ビルダーの出力結果
+export interface URLRegexResult {
+  rules: RegexRule[];
+}

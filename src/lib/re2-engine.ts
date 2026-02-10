@@ -4,7 +4,9 @@ import type {
   MatchDetail,
   RE2EngineService,
   RE2Flags,
+  RegexRule,
   UrlMatchResult,
+  URLRegexResult,
   ValidationResult,
 } from './types';
 
@@ -146,5 +148,161 @@ export class RE2Engine implements RE2EngineService {
       }
     }
     return null;
+  }
+
+  /**
+   * Include/Exclude ルールで URL を検証
+   * - すべての Include パターンにマッチ AND
+   * - すべての Exclude パターンにマッチしない
+   * → 一致
+   */
+  validateWithRules(
+    regexResult: URLRegexResult,
+    urls: string[],
+    flags?: RE2Flags
+  ): ValidationResult {
+    const includeRules = regexResult.rules.filter((r) => r.mode === 'include');
+    const excludeRules = regexResult.rules.filter((r) => r.mode === 'exclude');
+
+    if (includeRules.length === 0) {
+      return {
+        success: false,
+        pattern: '',
+        results: [],
+        summary: { total: 0, matched: 0, unmatched: 0 },
+        error: { type: 'EMPTY_PATTERN', message: 'Include ルールがありません' },
+      };
+    }
+
+    const validUrls = this.filterValidUrls(urls);
+
+    if (validUrls.length === 0) {
+      return {
+        success: false,
+        pattern: includeRules[0]?.pattern ?? '',
+        results: [],
+        summary: { total: 0, matched: 0, unmatched: 0 },
+        error: { type: 'EMPTY_URLS', message: '検証する URL を入力してください' },
+      };
+    }
+
+    // Compile all patterns
+    const compiledIncludes: RE2JS[] = [];
+    const compiledExcludes: RE2JS[] = [];
+
+    try {
+      for (const rule of includeRules) {
+        compiledIncludes.push(this.compile(rule.pattern, flags));
+      }
+      for (const rule of excludeRules) {
+        compiledExcludes.push(this.compile(rule.pattern, flags));
+      }
+    } catch (e) {
+      const errorMessage = e instanceof Error ? e.message : String(e);
+      return {
+        success: false,
+        pattern: includeRules[0]?.pattern ?? '',
+        results: [],
+        summary: { total: 0, matched: 0, unmatched: 0 },
+        error: { type: 'COMPILE_ERROR', message: errorMessage },
+      };
+    }
+
+    const results: UrlMatchResult[] = [];
+    let matched = 0;
+    let unmatched = 0;
+
+    for (const { url, lineNumber } of validUrls) {
+      const matchResult = this.matchUrlWithRules(
+        url,
+        lineNumber,
+        compiledIncludes,
+        compiledExcludes
+      );
+      results.push(matchResult);
+
+      if (matchResult.matches) {
+        matched++;
+      } else {
+        unmatched++;
+      }
+    }
+
+    // パターン表示用に Include ルールを結合
+    const patternDisplay = includeRules.map((r) => r.pattern).join(' & ');
+
+    return {
+      success: true,
+      pattern: patternDisplay,
+      results,
+      summary: {
+        total: validUrls.length,
+        matched,
+        unmatched,
+      },
+    };
+  }
+
+  private matchUrlWithRules(
+    url: string,
+    lineNumber: number,
+    includePatterns: RE2JS[],
+    excludePatterns: RE2JS[]
+  ): UrlMatchResult {
+    // すべての Include パターンにマッチする必要がある
+    let allIncludesMatch = true;
+    let firstIncludeMatch: { start: number; end: number; value: string } | null = null;
+
+    for (const pattern of includePatterns) {
+      const matcher = pattern.matcher(url);
+      if (!matcher.find()) {
+        allIncludesMatch = false;
+        break;
+      }
+      if (!firstIncludeMatch) {
+        firstIncludeMatch = {
+          start: matcher.start(),
+          end: matcher.end(),
+          value: matcher.group() ?? '',
+        };
+      }
+    }
+
+    if (!allIncludesMatch) {
+      return {
+        url,
+        lineNumber,
+        matches: false,
+        fullMatch: null,
+        partialMatches: [],
+        groups: [],
+      };
+    }
+
+    // どの Exclude パターンにもマッチしてはいけない
+    for (const pattern of excludePatterns) {
+      const matcher = pattern.matcher(url);
+      if (matcher.find()) {
+        // Exclude にマッチした → 不一致
+        return {
+          url,
+          lineNumber,
+          matches: false,
+          fullMatch: null,
+          partialMatches: [],
+          groups: [],
+        };
+      }
+    }
+
+    // すべての Include にマッチ && どの Exclude にもマッチしない → 一致
+    return {
+      url,
+      lineNumber,
+      matches: true,
+      fullMatch: firstIncludeMatch,
+      partialMatches: [],
+      groups: [],
+    };
   }
 }

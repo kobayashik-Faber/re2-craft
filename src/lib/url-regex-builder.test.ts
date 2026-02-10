@@ -4,7 +4,7 @@ import {
   buildBaseUrlPattern,
   buildPathPattern,
   buildFragmentPattern,
-  buildQueryPattern,
+  buildUrlRegexRules,
   buildUrlRegex,
   getDefaultConfig,
 } from './url-regex-builder';
@@ -86,6 +86,11 @@ describe('Feature: URL 正規表現ビルダー', () => {
       expect(regex.test('/path/admin/page')).toBe(true);
     });
 
+    it('notContains 条件では任意パスパターンを返す（Exclude ルールで処理）', () => {
+      const pattern = buildPathPattern({ condition: 'notContains', value: 'admin' });
+      expect(pattern).toBe('(?:/[^?#]*)?');
+    });
+
     it('値なしの場合は / プレフィックスを追加する', () => {
       const pattern = buildPathPattern({ condition: 'exact', value: 'path' });
       expect(pattern).toBe('/path');
@@ -93,9 +98,9 @@ describe('Feature: URL 正規表現ビルダー', () => {
   });
 
   describe('Scenario: フラグメントパターンの生成', () => {
-    it('none 条件でフラグメントがないことを確認するパターンを生成する', () => {
+    it('none 条件では任意フラグメントパターンを返す（Exclude ルールで処理）', () => {
       const pattern = buildFragmentPattern({ condition: 'none', value: '' });
-      expect(pattern).toBe('(?!#)');
+      expect(pattern).toBe('(?:#[^?]*)?');
     });
 
     it('any 条件で任意のフラグメントにマッチするパターンを生成する', () => {
@@ -119,221 +124,195 @@ describe('Feature: URL 正規表現ビルダー', () => {
     });
   });
 
-  describe('Scenario: クエリパラメータパターンの生成', () => {
-    it('パラメータがない場合は任意のクエリにマッチするパターンを生成する', () => {
-      const pattern = buildQueryPattern({ logic: 'AND', params: [] });
-      expect(pattern).toBe('(?:\\?[^#]*)?');
+  describe('Scenario: 複数ルールの生成（Include/Exclude）', () => {
+    it('パス notContains で Exclude ルールが生成される', () => {
+      const config: URLRegexConfig = {
+        baseUrl: { domain: 'example.com', matchType: 'startsWith' },
+        path: { condition: 'notContains', value: 'admin' },
+        fragment: { condition: 'any', value: '' },
+        query: { logic: 'AND', params: [] },
+      };
+
+      const result = buildUrlRegexRules(config);
+      const excludeRules = result.rules.filter((r) => r.mode === 'exclude');
+
+      expect(excludeRules.length).toBeGreaterThan(0);
+      expect(excludeRules[0].pattern).toContain('admin');
+      expect(excludeRules[0].description).toContain('含まない');
     });
 
-    it('OR 条件で複数パラメータのいずれかにマッチするパターンを生成する', () => {
-      const pattern = buildQueryPattern({
-        logic: 'OR',
-        params: [
-          { id: '1', key: 'page', keyCondition: 'exact', value: '1', valueCondition: 'exact' },
-          { id: '2', key: 'sort', keyCondition: 'exact', value: 'asc', valueCondition: 'exact' },
-        ],
-      });
+    it('フラグメント none で Exclude ルールが生成される', () => {
+      const config: URLRegexConfig = {
+        baseUrl: { domain: 'example.com', matchType: 'startsWith' },
+        path: { condition: 'any', value: '' },
+        fragment: { condition: 'none', value: '' },
+        query: { logic: 'AND', params: [] },
+      };
 
-      expect(pattern).toContain('page=1');
-      expect(pattern).toContain('sort=asc');
-      expect(pattern).toContain('|');
+      const result = buildUrlRegexRules(config);
+      const excludeRules = result.rules.filter((r) => r.mode === 'exclude');
+
+      expect(excludeRules.length).toBeGreaterThan(0);
+      expect(excludeRules[0].pattern).toContain('#');
     });
 
-    it('値が any 条件の場合、任意の値にマッチする', () => {
-      const pattern = buildQueryPattern({
-        logic: 'OR',
-        params: [
-          { id: '1', key: 'id', keyCondition: 'exact', value: '', valueCondition: 'any' },
-        ],
-      });
+    it('クエリパラメータ OR で単一 Include ルールが生成される', () => {
+      const config: URLRegexConfig = {
+        baseUrl: { domain: 'example.com', matchType: 'startsWith' },
+        path: { condition: 'any', value: '' },
+        fragment: { condition: 'any', value: '' },
+        query: {
+          logic: 'OR',
+          params: [
+            { id: '1', key: 'page', keyCondition: 'exact', value: '1', valueCondition: 'exact' },
+            { id: '2', key: 'sort', keyCondition: 'exact', value: 'asc', valueCondition: 'exact' },
+          ],
+        },
+      };
 
-      expect(pattern).toContain('[^&#]*');
+      const result = buildUrlRegexRules(config);
+      const includeRules = result.rules.filter((r) => r.mode === 'include');
+
+      expect(includeRules.length).toBe(1);
+      expect(includeRules[0].pattern).toContain('page=1');
+      expect(includeRules[0].pattern).toContain('sort=asc');
+      expect(includeRules[0].pattern).toContain('|');
     });
 
-    it('negate が true の場合、否定パターンを生成する', () => {
-      const pattern = buildQueryPattern({
-        logic: 'AND',
-        params: [
-          { id: '1', key: 'debug', keyCondition: 'exact', value: '', valueCondition: 'any', negate: true },
-        ],
-      });
+    it('クエリパラメータ AND で複数 Include ルールが生成される', () => {
+      const config: URLRegexConfig = {
+        baseUrl: { domain: 'example.com', matchType: 'startsWith' },
+        path: { condition: 'any', value: '' },
+        fragment: { condition: 'any', value: '' },
+        query: {
+          logic: 'AND',
+          params: [
+            { id: '1', key: 'page', keyCondition: 'exact', value: '1', valueCondition: 'exact' },
+            { id: '2', key: 'sort', keyCondition: 'exact', value: 'asc', valueCondition: 'exact' },
+          ],
+        },
+      };
 
-      expect(pattern).toContain('(?!');
+      const result = buildUrlRegexRules(config);
+      const includeRules = result.rules.filter((r) => r.mode === 'include');
+
+      expect(includeRules.length).toBe(2);
+      expect(includeRules[0].pattern).toContain('page=1');
+      expect(includeRules[1].pattern).toContain('sort=asc');
     });
 
-    it('肯定と否定のパラメータを組み合わせることができる', () => {
-      const pattern = buildQueryPattern({
-        logic: 'AND',
-        params: [
-          { id: '1', key: 'page', keyCondition: 'exact', value: '1', valueCondition: 'exact', negate: false },
-          { id: '2', key: 'debug', keyCondition: 'exact', value: '', valueCondition: 'any', negate: true },
-        ],
-      });
+    it('negate パラメータで Exclude ルールが生成される', () => {
+      const config: URLRegexConfig = {
+        baseUrl: { domain: 'example.com', matchType: 'startsWith' },
+        path: { condition: 'any', value: '' },
+        fragment: { condition: 'any', value: '' },
+        query: {
+          logic: 'AND',
+          params: [
+            { id: '1', key: 'debug', keyCondition: 'exact', value: '', valueCondition: 'any', negate: true },
+          ],
+        },
+      };
 
-      expect(pattern).toContain('page=1');
-      expect(pattern).toContain('(?!');
+      const result = buildUrlRegexRules(config);
+      const excludeRules = result.rules.filter((r) => r.mode === 'exclude');
+
+      expect(excludeRules.length).toBe(1);
+      expect(excludeRules[0].pattern).toContain('debug');
+      expect(excludeRules[0].mode).toBe('exclude');
     });
 
-    it('値グループで AND 条件を設定できる', () => {
-      const pattern = buildQueryPattern({
-        logic: 'AND',
-        params: [
-          {
-            id: '1',
-            key: 'status',
-            keyCondition: 'exact',
-            value: 'admin',
-            valueCondition: 'prefix',
-            valueGroups: [
-              {
-                id: 'g1',
-                logic: 'AND',
-                conditions: [
-                  { value: '_active', condition: 'suffix' },
-                ],
-              },
-            ],
-          },
-        ],
-      });
+    it('値グループ OR で結合される', () => {
+      const config: URLRegexConfig = {
+        baseUrl: { domain: 'example.com', matchType: 'startsWith' },
+        path: { condition: 'any', value: '' },
+        fragment: { condition: 'any', value: '' },
+        query: {
+          logic: 'AND',
+          params: [
+            {
+              id: '1',
+              key: 'type',
+              keyCondition: 'exact',
+              value: 'admin',
+              valueCondition: 'prefix',
+              valueGroups: [
+                {
+                  id: 'g1',
+                  logic: 'OR',
+                  conditions: [{ value: 'user', condition: 'exact' }],
+                },
+              ],
+            },
+          ],
+        },
+      };
 
-      // AND 条件: admin で始まり、かつ _active で終わる
-      expect(pattern).toContain('(?=admin[^&#]*)'); // prefix の先読み
-      expect(pattern).toContain('_active'); // suffix
+      const result = buildUrlRegexRules(config);
+      const includeRules = result.rules.filter((r) => r.mode === 'include');
+
+      expect(includeRules.length).toBe(1);
+      expect(includeRules[0].pattern).toContain('admin');
+      expect(includeRules[0].pattern).toContain('user');
+      expect(includeRules[0].pattern).toContain('|');
     });
 
-    it('グループ内で OR 条件を設定できる', () => {
-      const pattern = buildQueryPattern({
-        logic: 'AND',
-        params: [
-          {
-            id: '1',
-            key: 'type',
-            keyCondition: 'exact',
-            value: 'admin',
-            valueCondition: 'prefix',
-            valueGroups: [
-              {
-                id: 'g1',
-                logic: 'AND',
-                conditions: [
-                  { value: '_v1', condition: 'suffix' },
-                  { value: '_v2', condition: 'suffix' },
-                ],
-              },
-            ],
-          },
-        ],
-      });
+    it('値グループ AND で追加の Include ルールが生成される', () => {
+      const config: URLRegexConfig = {
+        baseUrl: { domain: 'example.com', matchType: 'startsWith' },
+        path: { condition: 'any', value: '' },
+        fragment: { condition: 'any', value: '' },
+        query: {
+          logic: 'AND',
+          params: [
+            {
+              id: '1',
+              key: 'status',
+              keyCondition: 'exact',
+              value: 'admin',
+              valueCondition: 'prefix',
+              valueGroups: [
+                {
+                  id: 'g1',
+                  logic: 'AND',
+                  conditions: [{ value: '_active', condition: 'suffix' }],
+                },
+              ],
+            },
+          ],
+        },
+      };
 
-      // admin で始まり、かつ (_v1 で終わる OR _v2 で終わる)
-      expect(pattern).toContain('admin');
-      expect(pattern).toContain('_v1');
-      expect(pattern).toContain('_v2');
-      expect(pattern).toContain('|'); // OR
+      const result = buildUrlRegexRules(config);
+      const includeRules = result.rules.filter((r) => r.mode === 'include');
+
+      // メインの値条件 + AND グループ = 2つの Include ルール
+      expect(includeRules.length).toBe(2);
+      expect(includeRules[0].pattern).toContain('admin');
+      expect(includeRules[1].pattern).toContain('_active');
     });
+  });
 
-    it('複数の AND グループを組み合わせることができる', () => {
-      const pattern = buildQueryPattern({
-        logic: 'AND',
-        params: [
-          {
-            id: '1',
-            key: 'type',
-            keyCondition: 'exact',
-            value: 'admin',
-            valueCondition: 'prefix',
-            valueGroups: [
-              {
-                id: 'g1',
-                logic: 'AND',
-                conditions: [
-                  { value: '_v1', condition: 'suffix' },
-                  { value: '_v2', condition: 'suffix' },
-                ],
-              },
-              {
-                id: 'g2',
-                logic: 'AND',
-                conditions: [
-                  { value: 'prod', condition: 'contains' },
-                ],
-              },
-            ],
-          },
-        ],
-      });
+  describe('Scenario: RE2 互換性（先読みなし）', () => {
+    it('生成されたパターンに先読み構文が含まれない', () => {
+      const config: URLRegexConfig = {
+        baseUrl: { domain: 'example.com', matchType: 'startsWith' },
+        path: { condition: 'notContains', value: 'admin' },
+        fragment: { condition: 'none', value: '' },
+        query: {
+          logic: 'AND',
+          params: [
+            { id: '1', key: 'page', keyCondition: 'exact', value: '1', valueCondition: 'exact' },
+            { id: '2', key: 'debug', keyCondition: 'exact', value: '', valueCondition: 'any', negate: true },
+          ],
+        },
+      };
 
-      // admin で始まり AND (_v1 OR _v2 で終わる) AND prod を含む
-      expect(pattern).toContain('admin');
-      expect(pattern).toContain('_v1');
-      expect(pattern).toContain('_v2');
-      expect(pattern).toContain('prod');
-    });
+      const result = buildUrlRegexRules(config);
 
-    it('グループ間で OR 条件を設定できる', () => {
-      const pattern = buildQueryPattern({
-        logic: 'AND',
-        params: [
-          {
-            id: '1',
-            key: 'type',
-            keyCondition: 'exact',
-            value: 'admin',
-            valueCondition: 'prefix',
-            valueGroups: [
-              {
-                id: 'g1',
-                logic: 'OR',
-                conditions: [
-                  { value: 'user', condition: 'exact' },
-                ],
-              },
-            ],
-          },
-        ],
-      });
-
-      // admin で始まる OR user と完全一致
-      expect(pattern).toContain('admin');
-      expect(pattern).toContain('user');
-      expect(pattern).toContain('|'); // OR between groups
-    });
-
-    it('AND と OR グループを混合できる', () => {
-      const pattern = buildQueryPattern({
-        logic: 'AND',
-        params: [
-          {
-            id: '1',
-            key: 'type',
-            keyCondition: 'exact',
-            value: 'admin',
-            valueCondition: 'prefix',
-            valueGroups: [
-              {
-                id: 'g1',
-                logic: 'AND',
-                conditions: [
-                  { value: 'prod', condition: 'contains' },
-                ],
-              },
-              {
-                id: 'g2',
-                logic: 'OR',
-                conditions: [
-                  { value: 'guest', condition: 'exact' },
-                ],
-              },
-            ],
-          },
-        ],
-      });
-
-      // (admin で始まり AND prod を含む) OR guest と完全一致
-      expect(pattern).toContain('admin');
-      expect(pattern).toContain('prod');
-      expect(pattern).toContain('guest');
+      for (const rule of result.rules) {
+        expect(rule.pattern).not.toMatch(/\(\?[=!]/);
+      }
     });
   });
 
@@ -360,7 +339,7 @@ describe('Feature: URL 正規表現ビルダー', () => {
       const config: URLRegexConfig = {
         baseUrl: { domain: 'example.com', matchType: 'startsWith' },
         path: { condition: 'prefix', value: '/api' },
-        fragment: { condition: 'none', value: '' },
+        fragment: { condition: 'any', value: '' },
         query: { logic: 'AND', params: [] },
       };
 
