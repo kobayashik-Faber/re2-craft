@@ -1,5 +1,4 @@
 ---
-import RegexInput from './RegexInput.astro';
 import UrlTextarea from './UrlTextarea.astro';
 import PatternSelector from './PatternSelector.astro';
 import ResultList from './ResultList.astro';
@@ -24,7 +23,14 @@ import URLRegexBuilder from './URLRegexBuilder.astro';
       </section>
 
       <section class="input-section">
-        <RegexInput id="regex-input" />
+        <div class="manual-rules-container">
+          <p class="manual-rules-description">Include にマッチし、Exclude にマッチしない URL が対象</p>
+          <div class="manual-rules-list" id="manual-rules-list">
+          </div>
+          <button type="button" class="manual-rule-add" id="manual-rule-add">
+            + ルールを追加
+          </button>
+        </div>
       </section>
     </div>
 
@@ -56,10 +62,9 @@ import URLRegexBuilder from './URLRegexBuilder.astro';
   import { PatternAnalyzer } from '@/lib/pattern-analyzer';
   import { RE2Engine } from '@/lib/re2-engine';
   import { SAMPLE_PATTERNS } from '@/lib/sample-patterns';
-  import { createHighlightSegments, renderHighlightHTML, renderErrorMessages } from '@/lib/syntax-highlighter';
-  import { validateInputs, parseUrls, countValidUrls } from '@/lib/validator';
+  import { parseUrls, countValidUrls } from '@/lib/validator';
   import { renderResults, updateSummary, type FilterType } from '@/lib/result-renderer';
-  import type { ValidationResult, PatternAnalysisResult, URLRegexResult } from '@/lib/types';
+  import type { ValidationResult, URLRegexResult, RegexRule } from '@/lib/types';
 
   const analyzer = new PatternAnalyzer();
   const engine = new RE2Engine();
@@ -70,10 +75,11 @@ import URLRegexBuilder from './URLRegexBuilder.astro';
   const manualMode = document.getElementById('manual-mode') as HTMLDivElement;
   const urlRegexBuilder = document.getElementById('url-regex-builder') as HTMLDivElement;
 
+  // Manual rules elements
+  const manualRulesList = document.getElementById('manual-rules-list') as HTMLDivElement;
+  const manualRuleAddButton = document.getElementById('manual-rule-add') as HTMLButtonElement;
+
   // DOM Elements
-  const regexInput = document.getElementById('regex-input') as HTMLInputElement;
-  const highlightLayer = document.getElementById('regex-input-highlight') as HTMLDivElement;
-  const errorMessages = document.getElementById('regex-input-errors') as HTMLDivElement;
   const urlTextarea = document.getElementById('url-textarea') as HTMLTextAreaElement;
   const urlCount = document.getElementById('url-textarea-count') as HTMLDivElement;
   const validateButton = document.getElementById('validate-button') as HTMLButtonElement;
@@ -87,10 +93,136 @@ import URLRegexBuilder from './URLRegexBuilder.astro';
   let currentMode: 'builder' | 'manual' = 'builder';
   let currentFilter: FilterType = 'all';
   let currentResults: ValidationResult | null = null;
-  let debounceTimer: ReturnType<typeof setTimeout> | null = null;
   let currentBuilderRules: URLRegexResult = { rules: [] };
 
-  // Mode switching
+  // --- Manual Rule Management ---
+
+  function createManualRuleRow(mode: 'include' | 'exclude' = 'include', pattern: string = ''): HTMLDivElement {
+    const row = document.createElement('div');
+    row.className = `manual-rule-row ${mode}`;
+    row.dataset.mode = mode;
+
+    const toggleBtn = document.createElement('button');
+    toggleBtn.type = 'button';
+    toggleBtn.className = `manual-rule-mode-toggle ${mode}`;
+    toggleBtn.textContent = mode === 'include' ? 'Include' : 'Exclude';
+
+    const inputWrapper = document.createElement('div');
+    inputWrapper.className = 'manual-rule-input-wrapper';
+
+    const input = document.createElement('input');
+    input.type = 'text';
+    input.className = 'manual-rule-input';
+    input.placeholder = '正規表現パターン...';
+    input.value = pattern;
+
+    const errors = document.createElement('div');
+    errors.className = 'manual-rule-errors';
+
+    inputWrapper.appendChild(input);
+    inputWrapper.appendChild(errors);
+
+    const removeBtn = document.createElement('button');
+    removeBtn.type = 'button';
+    removeBtn.className = 'manual-rule-remove';
+    removeBtn.title = '削除';
+    removeBtn.textContent = '✕';
+
+    row.appendChild(toggleBtn);
+    row.appendChild(inputWrapper);
+    row.appendChild(removeBtn);
+
+    // Toggle mode
+    toggleBtn.addEventListener('click', () => {
+      const newMode = row.dataset.mode === 'include' ? 'exclude' : 'include';
+      row.dataset.mode = newMode;
+      row.className = `manual-rule-row ${newMode}`;
+      toggleBtn.className = `manual-rule-mode-toggle ${newMode}`;
+      toggleBtn.textContent = newMode === 'include' ? 'Include' : 'Exclude';
+    });
+
+    // Remove rule
+    removeBtn.addEventListener('click', () => {
+      row.remove();
+    });
+
+    // Pattern analysis (debounced)
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    input.addEventListener('input', () => {
+      if (timer) clearTimeout(timer);
+      timer = setTimeout(() => {
+        analyzeManualRuleInput(input, errors);
+      }, 150);
+    });
+
+    // Initial analysis if pattern provided
+    if (pattern) {
+      analyzeManualRuleInput(input, errors);
+    }
+
+    return row;
+  }
+
+  function analyzeManualRuleInput(input: HTMLInputElement, errorsEl: HTMLDivElement) {
+    const pattern = input.value;
+    if (!pattern.trim()) {
+      input.classList.remove('has-error');
+      errorsEl.textContent = '';
+      return;
+    }
+
+    const result = analyzer.analyze(pattern);
+    if (result.unsupportedSyntax.length > 0) {
+      input.classList.add('has-error');
+      errorsEl.textContent = '';
+      for (const s of result.unsupportedSyntax) {
+        const item = document.createElement('div');
+        item.className = 'manual-rule-error-item';
+        item.textContent = s.message;
+        errorsEl.appendChild(item);
+      }
+    } else {
+      input.classList.remove('has-error');
+      errorsEl.textContent = '';
+    }
+  }
+
+  function addManualRule(mode: 'include' | 'exclude' = 'include', pattern: string = '') {
+    const row = createManualRuleRow(mode, pattern);
+    manualRulesList.appendChild(row);
+  }
+
+  function clearManualRules() {
+    manualRulesList.textContent = '';
+  }
+
+  function setManualRulesFromBuilder(builderRules: URLRegexResult) {
+    clearManualRules();
+    if (builderRules.rules.length === 0) {
+      addManualRule('include');
+      return;
+    }
+    for (const rule of builderRules.rules) {
+      addManualRule(rule.mode, rule.pattern);
+    }
+  }
+
+  function getManualRules(): URLRegexResult {
+    const rows = manualRulesList.querySelectorAll('.manual-rule-row');
+    const rules: RegexRule[] = [];
+    rows.forEach(row => {
+      const input = row.querySelector('.manual-rule-input') as HTMLInputElement;
+      const mode = (row as HTMLElement).dataset.mode as 'include' | 'exclude';
+      const pattern = input.value.trim();
+      if (pattern) {
+        rules.push({ pattern, mode, description: '' });
+      }
+    });
+    return { rules };
+  }
+
+  // --- Mode Switching ---
+
   function setMode(mode: 'builder' | 'manual') {
     currentMode = mode;
 
@@ -101,53 +233,14 @@ import URLRegexBuilder from './URLRegexBuilder.astro';
     builderMode.hidden = mode !== 'builder';
     manualMode.hidden = mode !== 'manual';
 
-    // When switching to manual, copy first include pattern if available
-    if (mode === 'manual' && currentBuilderRules.rules.length > 0) {
-      const firstInclude = currentBuilderRules.rules.find((r) => r.mode === 'include');
-      if (firstInclude) {
-        regexInput.value = firstInclude.pattern;
-        analyzePattern(firstInclude.pattern);
-      }
+    // When switching to manual, copy builder rules to manual rule rows
+    if (mode === 'manual') {
+      setManualRulesFromBuilder(currentBuilderRules);
     }
   }
 
-  // Get current pattern for manual mode
-  function getCurrentPattern(): string {
-    return regexInput.value;
-  }
+  // --- URL Count ---
 
-  // Pattern analysis on input
-  function analyzePattern(pattern: string): PatternAnalysisResult {
-    const result = analyzer.analyze(pattern);
-
-    // Update highlight
-    const segments = createHighlightSegments(pattern, result.unsupportedSyntax);
-    highlightLayer.innerHTML = renderHighlightHTML(segments);
-
-    // Update error messages
-    errorMessages.innerHTML = renderErrorMessages(result.unsupportedSyntax);
-
-    // Update input styling
-    if (result.unsupportedSyntax.length > 0) {
-      regexInput.classList.add('has-error');
-    } else {
-      regexInput.classList.remove('has-error');
-    }
-
-    return result;
-  }
-
-  // Debounced pattern analysis
-  function debouncedAnalyze() {
-    if (debounceTimer) {
-      clearTimeout(debounceTimer);
-    }
-    debounceTimer = setTimeout(() => {
-      analyzePattern(regexInput.value);
-    }, 150);
-  }
-
-  // URL count update
   function updateUrlCount() {
     const count = countValidUrls(urlTextarea.value);
     const countNumber = urlCount.querySelector('.count-number');
@@ -156,7 +249,8 @@ import URLRegexBuilder from './URLRegexBuilder.astro';
     }
   }
 
-  // Show error
+  // --- Error Display ---
+
   function showError(title: string, message: string) {
     const titleEl = errorDisplay.querySelector('.error-title');
     const messageEl = errorDisplay.querySelector('.error-message');
@@ -165,12 +259,12 @@ import URLRegexBuilder from './URLRegexBuilder.astro';
     errorDisplay.hidden = false;
   }
 
-  // Hide error
   function hideError() {
     errorDisplay.hidden = true;
   }
 
-  // Validate
+  // --- Validation ---
+
   async function validate() {
     hideError();
 
@@ -187,36 +281,26 @@ import URLRegexBuilder from './URLRegexBuilder.astro';
       // Small delay for UI feedback
       await new Promise(resolve => setTimeout(resolve, 50));
 
-      let result: ValidationResult;
+      let rules: URLRegexResult;
 
       if (currentMode === 'builder') {
-        // Builder mode: use Include/Exclude rules
-        if (currentBuilderRules.rules.length === 0) {
-          showError('入力エラー', '条件を設定してください');
-          return;
-        }
-
-        const urlList = parseUrls(urls);
-        if (urlList.length === 0) {
-          showError('入力エラー', '検証する URL を入力してください');
-          return;
-        }
-
-        result = engine.validateWithRules(currentBuilderRules, urlList);
+        rules = currentBuilderRules;
       } else {
-        // Manual mode: use single pattern
-        const pattern = getCurrentPattern();
-
-        const inputValidation = validateInputs(pattern, urls);
-        if (!inputValidation.isValid) {
-          const error = inputValidation.errors[0];
-          showError('入力エラー', error.message);
-          return;
-        }
-
-        const urlList = parseUrls(urls);
-        result = engine.validate(pattern, urlList);
+        rules = getManualRules();
       }
+
+      if (rules.rules.length === 0) {
+        showError('入力エラー', '条件を設定してください');
+        return;
+      }
+
+      const urlList = parseUrls(urls);
+      if (urlList.length === 0) {
+        showError('入力エラー', '検証する URL を入力してください');
+        return;
+      }
+
+      const result = engine.validateWithRules(rules, urlList);
 
       if (!result.success && result.error) {
         showError(
@@ -239,36 +323,44 @@ import URLRegexBuilder from './URLRegexBuilder.astro';
     }
   }
 
-  // Filter change
+  // --- Filter ---
+
   function setFilter(filter: FilterType) {
     currentFilter = filter;
 
-    // Update button states
     filterButtons.forEach(btn => {
       btn.classList.toggle('active', btn.getAttribute('data-filter') === filter);
     });
 
-    // Re-render results
     if (currentResults) {
       renderResults(resultItems, resultTemplate, currentResults.results, filter);
     }
   }
 
-  // Sample pattern selection
+  // --- Sample Pattern Selection ---
+
   function selectPattern(index: number) {
     const sample = SAMPLE_PATTERNS[index];
     if (sample) {
-      regexInput.value = sample.pattern;
-      analyzePattern(sample.pattern);
+      // Find first include rule input, or add one
+      const firstIncludeRow = manualRulesList.querySelector('.manual-rule-row[data-mode="include"]');
+      if (firstIncludeRow) {
+        const input = firstIncludeRow.querySelector('.manual-rule-input') as HTMLInputElement;
+        const errorsEl = firstIncludeRow.querySelector('.manual-rule-errors') as HTMLDivElement;
+        input.value = sample.pattern;
+        analyzeManualRuleInput(input, errorsEl);
+      } else {
+        addManualRule('include', sample.pattern);
+      }
 
-      // Update button states
       patternButtons.forEach((btn, i) => {
         btn.classList.toggle('selected', i === index);
       });
     }
   }
 
-  // Mode tab event listeners
+  // --- Event Listeners ---
+
   modeTabs.forEach((tab) => {
     tab.addEventListener('click', () => {
       const mode = tab.getAttribute('data-mode') as 'builder' | 'manual';
@@ -276,15 +368,13 @@ import URLRegexBuilder from './URLRegexBuilder.astro';
     });
   });
 
-  // Apply rules from builder
   urlRegexBuilder.addEventListener('applyrules', ((e: CustomEvent<URLRegexResult>) => {
     currentBuilderRules = e.detail;
-    // Auto-run validation
     validate();
   }) as EventListener);
 
-  // Event listeners
-  regexInput.addEventListener('input', debouncedAnalyze);
+  manualRuleAddButton.addEventListener('click', () => addManualRule('include'));
+
   urlTextarea.addEventListener('input', updateUrlCount);
   validateButton.addEventListener('click', validate);
 
@@ -299,13 +389,10 @@ import URLRegexBuilder from './URLRegexBuilder.astro';
     btn.addEventListener('click', () => selectPattern(index));
   });
 
-  // Sync highlight scroll with input
-  regexInput.addEventListener('scroll', () => {
-    highlightLayer.scrollLeft = regexInput.scrollLeft;
-  });
+  // --- Initial State ---
 
-  // Initial state
   updateUrlCount();
+  addManualRule('include');
 </script>
 
 <style>
@@ -433,5 +520,161 @@ import URLRegexBuilder from './URLRegexBuilder.astro';
     .validator {
       grid-template-columns: 1fr;
     }
+  }
+</style>
+
+<style is:global>
+  .manual-rules-container {
+    display: flex;
+    flex-direction: column;
+    gap: 0.75rem;
+    padding: 1.25rem;
+    background: #ffffff;
+    border: 1px solid #e5e7eb;
+    border-radius: 0.75rem;
+  }
+
+  .manual-rules-description {
+    font-size: 0.75rem;
+    color: #6b7280;
+    margin: 0;
+  }
+
+  .manual-rules-list {
+    display: flex;
+    flex-direction: column;
+    gap: 0.5rem;
+  }
+
+  .manual-rule-row {
+    display: flex;
+    align-items: flex-start;
+    gap: 0.5rem;
+    padding: 0.5rem;
+    border: 1px solid #e5e7eb;
+    border-radius: 0.375rem;
+    background: #ffffff;
+  }
+
+  .manual-rule-row.include {
+    border-left: 3px solid #10b981;
+  }
+
+  .manual-rule-row.exclude {
+    border-left: 3px solid #ef4444;
+  }
+
+  .manual-rule-mode-toggle {
+    flex-shrink: 0;
+    padding: 0.375rem 0.625rem;
+    font-size: 0.625rem;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+    border: none;
+    border-radius: 0.25rem;
+    cursor: pointer;
+    transition: all 0.2s;
+    white-space: nowrap;
+    min-width: 56px;
+    text-align: center;
+    margin-top: 0.25rem;
+  }
+
+  .manual-rule-mode-toggle.include {
+    color: #065f46;
+    background: #d1fae5;
+  }
+
+  .manual-rule-mode-toggle.exclude {
+    color: #991b1b;
+    background: #fee2e2;
+  }
+
+  .manual-rule-mode-toggle:hover {
+    opacity: 0.8;
+  }
+
+  .manual-rule-input-wrapper {
+    flex: 1;
+    min-width: 0;
+  }
+
+  .manual-rule-input {
+    width: 100%;
+    padding: 0.375rem 0.625rem;
+    font-size: 0.875rem;
+    font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    color: #1f2937;
+    background: #f9fafb;
+    border: 1px solid #d1d5db;
+    border-radius: 0.375rem;
+    transition: border-color 0.2s, box-shadow 0.2s;
+    box-sizing: border-box;
+  }
+
+  .manual-rule-input:focus {
+    outline: none;
+    border-color: #3b82f6;
+    box-shadow: 0 0 0 3px rgba(59, 130, 246, 0.1);
+  }
+
+  .manual-rule-input.has-error {
+    border-color: #f59e0b;
+    background: #fffbeb;
+  }
+
+  .manual-rule-errors {
+    min-height: 0;
+  }
+
+  .manual-rule-error-item {
+    font-size: 0.6875rem;
+    color: #d97706;
+    margin-top: 0.25rem;
+  }
+
+  .manual-rule-remove {
+    flex-shrink: 0;
+    width: 28px;
+    height: 28px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 0.75rem;
+    color: #9ca3af;
+    background: transparent;
+    border: 1px solid transparent;
+    border-radius: 0.25rem;
+    cursor: pointer;
+    transition: all 0.2s;
+    margin-top: 0.125rem;
+  }
+
+  .manual-rule-remove:hover {
+    color: #ef4444;
+    background: #fef2f2;
+    border-color: #fecaca;
+  }
+
+  .manual-rule-add {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 0.5rem;
+    font-size: 0.8125rem;
+    font-weight: 500;
+    color: #6b7280;
+    background: transparent;
+    border: 1px dashed #d1d5db;
+    border-radius: 0.375rem;
+    cursor: pointer;
+    transition: all 0.2s;
+  }
+
+  .manual-rule-add:hover {
+    color: #3b82f6;
+    border-color: #3b82f6;
+    background: #eff6ff;
   }
 </style>
