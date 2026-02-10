@@ -1,6 +1,5 @@
 ---
 import UrlTextarea from './UrlTextarea.astro';
-import PatternSelector from './PatternSelector.astro';
 import ResultList from './ResultList.astro';
 import ErrorDisplay from './ErrorDisplay.astro';
 import URLRegexBuilder from './URLRegexBuilder.astro';
@@ -18,10 +17,6 @@ import URLRegexBuilder from './URLRegexBuilder.astro';
     </div>
 
     <div class="input-mode-content" id="manual-mode" hidden>
-      <section class="input-section">
-        <PatternSelector id="pattern-selector" />
-      </section>
-
       <section class="input-section">
         <div class="manual-rules-container">
           <p class="manual-rules-description">Include にマッチし、Exclude にマッチしない URL が対象</p>
@@ -61,7 +56,6 @@ import URLRegexBuilder from './URLRegexBuilder.astro';
 <script>
   import { PatternAnalyzer } from '@/lib/pattern-analyzer';
   import { RE2Engine } from '@/lib/re2-engine';
-  import { SAMPLE_PATTERNS } from '@/lib/sample-patterns';
   import { parseUrls, countValidUrls } from '@/lib/validator';
   import { renderResults, updateSummary, type FilterType } from '@/lib/result-renderer';
   import type { ValidationResult, URLRegexResult, RegexRule } from '@/lib/types';
@@ -88,7 +82,6 @@ import URLRegexBuilder from './URLRegexBuilder.astro';
   const resultItems = document.getElementById('result-list-items') as HTMLDivElement;
   const resultTemplate = document.getElementById('result-item-template') as HTMLTemplateElement;
   const filterButtons = document.querySelectorAll('#result-list-filter .filter-button');
-  const patternButtons = document.querySelectorAll('#pattern-selector .pattern-button');
 
   let currentMode: 'builder' | 'manual' = 'builder';
   let currentFilter: FilterType = 'all';
@@ -337,28 +330,6 @@ import URLRegexBuilder from './URLRegexBuilder.astro';
     }
   }
 
-  // --- Sample Pattern Selection ---
-
-  function selectPattern(index: number) {
-    const sample = SAMPLE_PATTERNS[index];
-    if (sample) {
-      // Find first include rule input, or add one
-      const firstIncludeRow = manualRulesList.querySelector('.manual-rule-row[data-mode="include"]');
-      if (firstIncludeRow) {
-        const input = firstIncludeRow.querySelector('.manual-rule-input') as HTMLInputElement;
-        const errorsEl = firstIncludeRow.querySelector('.manual-rule-errors') as HTMLDivElement;
-        input.value = sample.pattern;
-        analyzeManualRuleInput(input, errorsEl);
-      } else {
-        addManualRule('include', sample.pattern);
-      }
-
-      patternButtons.forEach((btn, i) => {
-        btn.classList.toggle('selected', i === index);
-      });
-    }
-  }
-
   // --- Event Listeners ---
 
   modeTabs.forEach((tab) => {
@@ -383,10 +354,6 @@ import URLRegexBuilder from './URLRegexBuilder.astro';
       const filter = btn.getAttribute('data-filter') as FilterType;
       setFilter(filter);
     });
-  });
-
-  patternButtons.forEach((btn, index) => {
-    btn.addEventListener('click', () => selectPattern(index));
   });
 
   // --- Initial State ---
