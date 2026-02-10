@@ -202,7 +202,7 @@ function buildAndGroupPatterns(param: QueryParamConfig): RegexRule[] {
       rules.push({
         pattern: `[?&]${keyPattern}=${valuePattern}`,
         mode: 'include',
-        description: `${param.key} の値が追加条件にマッチ`,
+        description: `${param.key} が条件にマッチする`,
       });
     }
   }
@@ -286,7 +286,7 @@ function buildQueryRules(config: QueryConfig, basePattern: string): RegexRule[] 
         rules.push({
           pattern: `${basePattern}[^?#]*${paramPattern}`,
           mode: 'include',
-          description: `${param.key}=${param.value || '(任意)'} を含む`,
+          description: `${param.key} が条件にマッチする`,
         });
 
         // AND グループの追加ルール
@@ -308,7 +308,7 @@ function buildQueryRules(config: QueryConfig, basePattern: string): RegexRule[] 
       rules.push({
         pattern: `${basePattern}[^?#]*${combinedPattern}`,
         mode: 'include',
-        description: `クエリパラメータのいずれかを含む`,
+        description: positiveParams.map((p) => p.key).join(', ') + ' が条件にマッチする',
       });
     }
   }
@@ -317,14 +317,10 @@ function buildQueryRules(config: QueryConfig, basePattern: string): RegexRule[] 
   for (const param of negativeParams) {
     // AND グループがある場合は結合パターンを使用
     const paramPattern = buildCombinedNegatePattern(param);
-    const hasAndGroups = param.valueGroups?.some((g) => g.logic === 'AND') ?? false;
-    const description = hasAndGroups
-      ? `${param.key} が条件にマッチしない`
-      : `${param.key}=${param.value || '(任意)'} を含まない`;
     rules.push({
       pattern: `${basePattern}[^?#]*${paramPattern}`,
       mode: 'exclude',
-      description,
+      description: `${param.key} が条件にマッチしない`,
     });
   }
 
