@@ -40,7 +40,7 @@ const fragmentConditionOptions = [
     </div>
   </div>
 
-  <div class="builder-section">
+  <div class="builder-section" id="path-section">
     <h3 class="section-title">パス</h3>
     <div class="condition-row">
       <ConditionSelect
@@ -58,7 +58,7 @@ const fragmentConditionOptions = [
     </div>
   </div>
 
-  <div class="builder-section">
+  <div class="builder-section" id="fragment-section">
     <h3 class="section-title">フラグメント (#)</h3>
     <div class="condition-row">
       <ConditionSelect
@@ -76,7 +76,7 @@ const fragmentConditionOptions = [
     </div>
   </div>
 
-  <div class="builder-section">
+  <div class="builder-section" id="query-section">
     <QueryParamBuilder />
   </div>
 
@@ -116,6 +116,9 @@ const fragmentConditionOptions = [
   const copyButton = document.getElementById('copy-button') as HTMLButtonElement;
   const applyButton = document.getElementById('apply-button') as HTMLButtonElement;
   const queryParamBuilder = document.getElementById('query-param-builder') as HTMLDivElement;
+  const pathSection = document.getElementById('path-section') as HTMLDivElement;
+  const fragmentSection = document.getElementById('fragment-section') as HTMLDivElement;
+  const querySection = document.getElementById('query-section') as HTMLDivElement;
 
   let config: URLRegexConfig = getDefaultConfig();
   let currentResult: URLRegexResult = { rules: [] };
@@ -187,12 +190,21 @@ const fragmentConditionOptions = [
     }
   }
 
+  // Toggle option sections visibility based on match type
+  function updateOptionSections(matchType: string) {
+    const isExact = matchType === 'exact';
+    pathSection.hidden = isExact;
+    fragmentSection.hidden = isExact;
+    querySection.hidden = isExact;
+  }
+
   // Match type toggle
   matchTypeButtons.forEach((btn) => {
     btn.addEventListener('click', () => {
       matchTypeButtons.forEach((b) => b.classList.remove('active'));
       btn.classList.add('active');
       config.baseUrl.matchType = btn.getAttribute('data-type') as 'startsWith' | 'exact';
+      updateOptionSections(config.baseUrl.matchType);
       updatePreview();
     });
   });
@@ -270,6 +282,10 @@ const fragmentConditionOptions = [
     gap: 0.5rem;
     min-width: 0;
     overflow: hidden;
+  }
+
+  .builder-section[hidden] {
+    display: none;
   }
 
   .section-title {
